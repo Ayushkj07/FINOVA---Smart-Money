@@ -1,7 +1,5 @@
 package com.finova.config;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
@@ -15,16 +13,27 @@ import java.util.Map;
 
 /**
  * Normalizes cloud provider database URLs (e.g., Render, Railway, AWS, PlanetScale).
- * Ensures that whenever a MySQL JDBC URL is present, MySQL driver and MySQLDialect
- * are enforced and H2 profile settings are completely neutralized.
+ * On Render cloud (or when prod/mysql profile is active), enforces MySQL driver and MySQLDialect
+ * and neutralizes accidental H2 settings, while keeping local 'h2' development working seamlessly.
  */
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
-    private static final Logger log = LoggerFactory.getLogger(DatabaseEnvironmentPostProcessor.class);
-
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        boolean onRender = Boolean.parseBoolean(environment.getProperty("RENDER")) ||
+                environment.getProperty("RENDER_SERVICE_ID") != null;
+
+        String activeProfile = environment.getProperty("spring.profiles.active");
+        if (activeProfile == null || activeProfile.isBlank()) {
+            activeProfile = environment.getProperty("SPRING_PROFILES_ACTIVE");
+        }
+
+        // Preserve explicit local H2 development when NOT running on Render cloud
+        if (!onRender && "h2".equalsIgnoreCase(activeProfile)) {
+            return;
+        }
+
         String rawUrl = environment.getProperty("spring.datasource.url");
         if (rawUrl == null || rawUrl.isBlank()) {
             rawUrl = environment.getProperty("SPRING_DATASOURCE_URL");
@@ -33,10 +42,13 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
             rawUrl = environment.getProperty("DATABASE_URL");
         }
 
-        boolean onRender = Boolean.parseBoolean(environment.getProperty("RENDER")) ||
-                environment.getProperty("RENDER_SERVICE_ID") != null;
-
         Map<String, Object> normalizedProps = new HashMap<>();
+
+        if (onRender) {
+            normalizedProps.put("spring.profiles.active", "prod");
+            normalizedProps.put("spring.h2.console.enabled", "false");
+            environment.addActiveProfile("prod");
+        }
 
         if (rawUrl != null && !rawUrl.isBlank()) {
             String trimmedUrl = rawUrl.trim();
@@ -46,7 +58,7 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                     URI uri = new URI(trimmedUrl.replace("mysqls://", "mysql://"));
                     String host = uri.getHost();
                     int port = uri.getPort() == -1 ? 3306 : uri.getPort();
-                    String path = uri.getPath() != null ? uri.getPath() : "/finova_db";
+                    String path = uri.getPath() != null && !uri.getPath().isBlank() ? uri.getPath() : "/finova_db";
                     String query = uri.getQuery();
 
                     StringBuilder jdbcUrl = new StringBuilder("jdbc:mysql://")
@@ -75,37 +87,23 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                             normalizedProps.put("spring.datasource.password", userParts[1]);
                         }
                     }
-                    log.info("Normalized cloud MySQL URI to standard JDBC format.");
                 }
 
-                // If URL is MySQL (or normalized to MySQL), enforce MySQL driver, dialect, and activate prod profile
+                // If URL is MySQL (or normalized to MySQL), enforce MySQL driver and dialect
                 if (trimmedUrl.startsWith("jdbc:mysql:")) {
                     normalizedProps.put("spring.datasource.url", trimmedUrl);
                     normalizedProps.put("spring.datasource.driver-class-name", "com.mysql.cj.jdbc.Driver");
                     normalizedProps.put("spring.jpa.properties.hibernate.dialect", "org.hibernate.dialect.MySQLDialect");
                     normalizedProps.put("spring.flyway.enabled", "true");
                     normalizedProps.put("spring.h2.console.enabled", "false");
-                    normalizedProps.put("spring.profiles.active", "prod");
-
-                    // Activate 'prod' profile directly on the environment
-                    environment.addActiveProfile("prod");
-
-                    if (onRender && (trimmedUrl.contains("localhost") || trimmedUrl.contains("127.0.0.1"))) {
-                        log.error("=========================================================================================");
-                        log.error("FATAL CONFIGURATION ERROR ON RENDER:");
-                        log.error("The configured database URL is '{}'.", trimmedUrl);
-                        log.error("Render Web Services cannot connect to 'localhost:3306'. Render does not run MySQL inside containers.");
-                        log.error("Please configure an external managed MySQL database (e.g. Aiven, TiDB Cloud, Railway, AWS RDS)");
-                        log.error("and update 'SPRING_DATASOURCE_URL' in the Render Dashboard Environment tab.");
-                        log.error("=========================================================================================");
+                    if (activeProfile == null || activeProfile.isBlank() || "h2".equalsIgnoreCase(activeProfile)) {
+                        normalizedProps.put("spring.profiles.active", "prod");
+                        environment.addActiveProfile("prod");
                     }
                 }
-            } catch (Exception ex) {
-                log.warn("Could not parse database URI '{}': {}", trimmedUrl, ex.getMessage());
+            } catch (Exception ignored) {
+                // Handled by Spring DataSource / startup diagnostics
             }
-        } else if (onRender) {
-            log.warn("No SPRING_DATASOURCE_URL or DATABASE_URL found in Render environment. Please configure database credentials.");
-            environment.addActiveProfile("prod");
         }
 
         if (!normalizedProps.isEmpty()) {

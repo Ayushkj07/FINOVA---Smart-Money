@@ -10,6 +10,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.List;
@@ -37,7 +38,10 @@ public class FinovaApplication {
         boolean onCloud = Boolean.parseBoolean(isRender) || (renderServiceId != null && !renderServiceId.isBlank());
 
         String currentProfile = System.getProperty("spring.profiles.active");
-        if (currentProfile == null) {
+        if (currentProfile == null || currentProfile.isBlank()) {
+            currentProfile = System.getProperty("SPRING_PROFILES_ACTIVE");
+        }
+        if (currentProfile == null || currentProfile.isBlank()) {
             currentProfile = System.getenv("SPRING_PROFILES_ACTIVE");
         }
 
@@ -46,10 +50,61 @@ public class FinovaApplication {
                 log.warn("Render cloud deployment detected. Overriding active profile from '{}' to 'prod' for production.", currentProfile);
                 System.setProperty("spring.profiles.active", "prod");
             }
+            logCloudDatabaseDiagnostic();
         } else if (currentProfile == null || currentProfile.isBlank()) {
             // Default to 'prod' if nothing is configured
             System.setProperty("spring.profiles.active", "prod");
         }
+    }
+
+    /**
+     * Logs a sanitized summary (host/port/database only, no credentials) of the configured cloud database
+     * so connection failures in Render logs immediately show which endpoint was attempted.
+     */
+    private static void logCloudDatabaseDiagnostic() {
+        String rawUrl = System.getProperty("SPRING_DATASOURCE_URL");
+        String sourceVar = "SPRING_DATASOURCE_URL";
+        if (rawUrl == null || rawUrl.isBlank()) {
+            rawUrl = System.getenv("SPRING_DATASOURCE_URL");
+        }
+        if (rawUrl == null || rawUrl.isBlank()) {
+            rawUrl = System.getProperty("DATABASE_URL");
+            sourceVar = "DATABASE_URL";
+        }
+        if (rawUrl == null || rawUrl.isBlank()) {
+            rawUrl = System.getenv("DATABASE_URL");
+            sourceVar = "DATABASE_URL";
+        }
+
+        if (rawUrl == null || rawUrl.isBlank()) {
+            log.error("FATAL DATABASE CONFIG ON RENDER: Neither SPRING_DATASOURCE_URL nor DATABASE_URL is set. Configure an external MySQL database URL in Render Environment Variables.");
+            return;
+        }
+
+        String sanitizedTarget = sanitizeDatabaseTarget(rawUrl.trim());
+        log.info("Render database source ({}) target endpoint: {}", sourceVar, sanitizedTarget);
+
+        String lower = sanitizedTarget.toLowerCase();
+        if (lower.contains("localhost") || lower.contains("127.0.0.1")) {
+            log.error("FATAL DATABASE CONFIG ON RENDER: {} points to '{}'. Render Web Services do NOT run MySQL on localhost inside the container. Set SPRING_DATASOURCE_URL to an external managed MySQL host (e.g., Aiven, TiDB Cloud, Railway, AWS RDS).", sourceVar, sanitizedTarget);
+        }
+    }
+
+    private static String sanitizeDatabaseTarget(String url) {
+        try {
+            String forUri = url.startsWith("jdbc:") ? url.substring(5) : url;
+            URI uri = URI.create(forUri);
+            if (uri.getHost() != null) {
+                int port = uri.getPort();
+                String portPart = port > 0 ? ":" + port : "";
+                String pathPart = uri.getPath() != null ? uri.getPath() : "";
+                return uri.getScheme() + "://" + uri.getHost() + portPart + pathPart;
+            }
+        } catch (Exception ignored) {
+            // Fallback: strip userinfo and query parameters manually
+        }
+        String withoutQuery = url.split("\\?", 2)[0];
+        return withoutQuery.replaceAll("://[^@/]+@", "://***@");
     }
 
     private static void configureSslTrustStore() {
