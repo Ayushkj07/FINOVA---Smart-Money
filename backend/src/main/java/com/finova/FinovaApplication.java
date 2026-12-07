@@ -23,6 +23,10 @@ public class FinovaApplication {
     private static final Logger log = LoggerFactory.getLogger(FinovaApplication.class);
 
     public static void main(String[] args) {
+        // Prevent SecureRandom entropy blocking in containerized Linux environments
+        if (System.getProperty("java.security.egd") == null) {
+            System.setProperty("java.security.egd", "file:/dev/./urandom");
+        }
         loadDotEnv();
         configureSslTrustStore();
         enforceProductionProfileOnCloud();
@@ -50,6 +54,9 @@ public class FinovaApplication {
                 log.warn("Render cloud deployment detected. Overriding active profile from '{}' to 'prod' for production.", currentProfile);
                 System.setProperty("spring.profiles.active", "prod");
             }
+            String assignedPort = System.getenv("PORT");
+            log.info("Render HTTP binding config: server.address=0.0.0.0, PORT={}",
+                    (assignedPort != null && !assignedPort.isBlank()) ? assignedPort : "8080 (default)");
             logCloudDatabaseDiagnostic();
         } else if (currentProfile == null || currentProfile.isBlank()) {
             // Default to 'prod' if nothing is configured

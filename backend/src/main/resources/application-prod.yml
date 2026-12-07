@@ -3,6 +3,9 @@
 # Active when SPRING_PROFILES_ACTIVE=prod (Default in Docker container)
 # ==============================================================================
 spring:
+  jmx:
+    enabled: false
+
   datasource:
     url: ${SPRING_DATASOURCE_URL:${DATABASE_URL}}
     username: ${SPRING_DATASOURCE_USERNAME:${DATABASE_USERNAME:${MYSQL_USER}}}
@@ -11,18 +14,28 @@ spring:
     hikari:
       pool-name: FinovaHikariCP
       maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:10}
-      minimum-idle: ${HIKARI_MIN_IDLE:2}
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      connection-timeout: 30000
+      minimum-idle: ${HIKARI_MIN_IDLE:1}
+      idle-timeout: 300000
+      max-lifetime: 900000
+      keepalive-time: 60000
+      connection-timeout: 15000
       validation-timeout: 5000
+      initialization-fail-timeout: 20000
       leak-detection-threshold: 60000
+      data-source-properties:
+        connectTimeout: 10000
+        socketTimeout: 30000
+        tcpKeepAlive: true
+        nullCatalogMeansCurrent: true
+        sessionVariables: lock_wait_timeout=15
 
   flyway:
     enabled: true
     baseline-on-migrate: true
     validate-on-migrate: false
     table: flyway_schema_history
+    connect-retries: 2
+    connect-retries-interval: 5
 
   h2:
     console:
@@ -30,13 +43,17 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      # Production schema is strictly managed by Flyway V1-V7; skipping ddl-auto update
+      # prevents slow remote INFORMATION_SCHEMA introspection and metadata locks on startup.
+      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:none}
     show-sql: false
     open-in-view: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
         format_sql: false
+        temp:
+          use_jdbc_metadata_defaults: false
         jdbc:
           time_zone: UTC
           batch_size: 25

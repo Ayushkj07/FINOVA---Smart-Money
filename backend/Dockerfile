@@ -39,7 +39,7 @@ USER finova
 ENV PORT=8080
 ENV SPRING_PROFILES_ACTIVE=prod
 ENV UPLOAD_DIR=/var/data/uploads
-ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8"
+ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom"
 
 EXPOSE 8080
 
