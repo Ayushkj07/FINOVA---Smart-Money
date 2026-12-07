@@ -72,8 +72,13 @@ app:
     max-attempts: 5
     resend-cooldown-seconds: 60
   mail:
-    from: ${MAIL_FROM:${SPRING_MAIL_FROM:noreply@finova.com}}
+    from: ${RESEND_FROM_EMAIL:${MAIL_FROM:${SPRING_MAIL_FROM:onboarding@resend.dev}}}
     from-name: "FINOVA Team"
+    resend:
+      api-key: ${RESEND_API_KEY:}
+      from-email: ${RESEND_FROM_EMAIL:onboarding@resend.dev}
+      api-url: ${RESEND_API_URL:https://api.resend.com/emails}
+      allowed-test-email: ${RESEND_TEST_EMAIL:}
   admin:
     initial-email: ${FINOVA_ADMIN_EMAIL:${INITIAL_ADMIN_EMAIL:}}
     initial-password: ${FINOVA_ADMIN_PASSWORD:${INITIAL_ADMIN_PASSWORD:}}

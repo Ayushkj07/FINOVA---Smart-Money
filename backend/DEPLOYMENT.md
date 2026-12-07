@@ -51,7 +51,10 @@ Under **Environment Variables** in your Render Web Service dashboard, configure:
 | `GOOGLE_CLIENT_ID` | `17334748765-....apps.googleusercontent.com` | **Yes** | Google OAuth Client ID |
 | `GOOGLE_CLIENT_SECRET` | `GOCSPX-...` | **Yes** | Google OAuth Client Secret |
 | `GOOGLE_REDIRECT_URI` | `https://<your-vercel-domain>/settings/connected-apps/callback` | **Yes** | Production Google OAuth redirect URI |
-| `SPRING_MAIL_HOST` | `smtp.gmail.com` *(or SendGrid/Resend)* | Optional | SMTP Host for Email OTP verification |
+| `RESEND_API_KEY` | `re_xxxxxxxxx` | **Yes** *(for Email OTP)* | Resend API key used over HTTPS (port 443) |
+| `RESEND_FROM_EMAIL` | `onboarding@resend.dev` | **Yes** *(for Resend test mode)* | Verified Resend sender (`onboarding@resend.dev` for testing without custom domain) |
+| `RESEND_TEST_EMAIL` | `your-resend-account@email.com` | Optional | Restricts test-mode delivery strictly to your Resend account email |
+| `SPRING_MAIL_HOST` | `smtp.gmail.com` | Optional | Legacy SMTP fallback (only used if `RESEND_API_KEY` is unset) |
 | `SPRING_MAIL_PORT` | `587` | Optional | SMTP Port |
 | `SPRING_MAIL_USERNAME` | `your-email@gmail.com` | Optional | SMTP Email address |
 | `SPRING_MAIL_PASSWORD` | `your-app-password` | Optional | SMTP 16-character App Password |
