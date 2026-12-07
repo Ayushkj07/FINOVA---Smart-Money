@@ -152,14 +152,44 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         pendingStates.entrySet().removeIf(entry -> entry.getValue().getCreatedAt().isBefore(cutoff));
     }
 
+    private boolean isLocalRedirectUri(String uri) {
+        if (uri == null || uri.isBlank()) {
+            return false;
+        }
+        String lower = uri.trim().toLowerCase();
+        return lower.startsWith("http://localhost")
+                || lower.startsWith("https://localhost")
+                || lower.startsWith("http://127.0.0.1")
+                || lower.startsWith("https://127.0.0.1");
+    }
+
     private String resolveRedirectUri(String customRedirectUri) {
-        if (customRedirectUri != null && !customRedirectUri.isBlank()) {
+        // When a non-local production GOOGLE_REDIRECT_URI is configured on the backend,
+        // always enforce it so frontend origins or defaults cannot cause redirect_uri_mismatch.
+        if (this.redirectUri != null && !this.redirectUri.isBlank()
+                && !this.redirectUri.startsWith("${") && !isLocalRedirectUri(this.redirectUri)) {
+            return this.redirectUri.trim();
+        }
+        // In local development (when server redirectUri is unset or localhost), allow local frontend origins
+        if (customRedirectUri != null && !customRedirectUri.isBlank() && !customRedirectUri.startsWith("${")) {
             return customRedirectUri.trim();
         }
         if (this.redirectUri != null && !this.redirectUri.isBlank() && !this.redirectUri.startsWith("${")) {
             return this.redirectUri.trim();
         }
         return "http://localhost:8080/settings/connected-apps/callback";
+    }
+
+    private String resolveCallbackRedirectUri(String state, String requestRedirectUri) {
+        String recordedRedirectUri = null;
+        if (state != null && !state.isBlank()) {
+            String stateToken = state.contains("_") ? state.split("_")[0] : state;
+            OAuthStateInfo stateInfo = pendingStates.remove(stateToken);
+            if (stateInfo != null && stateInfo.getRedirectUri() != null && !stateInfo.getRedirectUri().isBlank()) {
+                recordedRedirectUri = stateInfo.getRedirectUri();
+            }
+        }
+        return resolveRedirectUri(recordedRedirectUri != null ? recordedRedirectUri : requestRedirectUri);
     }
 
     @Override
@@ -185,10 +215,11 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         String state = stateToken + "_" + (userId != null ? userId : "guest") + "_" + service;
 
         pendingStates.put(stateToken, new OAuthStateInfo(userId, service, effectiveRedirectUri, Instant.now()));
+        log.debug("Generating Google OAuth authorization URL for service={} using redirect_uri={}", service, effectiveRedirectUri);
 
         // Use prompt=select_account consent to enforce Google's official account picker
         String authUrl = UriComponentsBuilder.fromHttpUrl(GOOGLE_AUTH_URL)
-                .queryParam("client_id", clientId)
+                .queryParam("client_id", clientId.trim())
                 .queryParam("redirect_uri", effectiveRedirectUri)
                 .queryParam("response_type", "code")
                 .queryParam("scope", scope)
@@ -221,16 +252,8 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
             throw new BadRequestException("Google Cloud OAuth 2.0 is not configured on the server.");
         }
 
-        // Validate state & retrieve recorded redirectUri
-        String effectiveRedirectUri = customRedirectUri;
-        if (state != null) {
-            String stateToken = state.contains("_") ? state.split("_")[0] : state;
-            OAuthStateInfo stateInfo = pendingStates.remove(stateToken);
-            if (stateInfo != null && (effectiveRedirectUri == null || effectiveRedirectUri.isBlank())) {
-                effectiveRedirectUri = stateInfo.getRedirectUri();
-            }
-        }
-        effectiveRedirectUri = resolveRedirectUri(effectiveRedirectUri);
+        // Validate state & retrieve exact redirectUri used in authorization request
+        String effectiveRedirectUri = resolveCallbackRedirectUri(state, customRedirectUri);
 
         String service = serviceName != null ? serviceName.toUpperCase() : "AUTH";
         try {
@@ -510,16 +533,8 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
                     throw new BadRequestException("Google Cloud OAuth 2.0 is not configured. Please set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend environment variables.");
                 }
 
-                // Determine effective redirect URI from request or state
-                String effectiveRedirectUri = request.getRedirectUri();
-                if (request.getState() != null) {
-                    String stateToken = request.getState().contains("_") ? request.getState().split("_")[0] : request.getState();
-                    OAuthStateInfo stateInfo = pendingStates.remove(stateToken);
-                    if (stateInfo != null && (effectiveRedirectUri == null || effectiveRedirectUri.isBlank())) {
-                        effectiveRedirectUri = stateInfo.getRedirectUri();
-                    }
-                }
-                effectiveRedirectUri = resolveRedirectUri(effectiveRedirectUri);
+                // Determine effective redirect URI from recorded OAuth state or request
+                String effectiveRedirectUri = resolveCallbackRedirectUri(request.getState(), request.getRedirectUri());
 
                 // Exchange code for Google tokens using exact matching redirect URI
                 Map<String, Object> tokenPayload = exchangeCodeForTokens(request.getCode(), effectiveRedirectUri);
@@ -696,8 +711,8 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
 
         MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
         body.add("code", code);
-        body.add("client_id", clientId);
-        body.add("client_secret", clientSecret);
+        body.add("client_id", clientId.trim());
+        body.add("client_secret", clientSecret.trim());
         body.add("redirect_uri", resolveRedirectUri(effectiveRedirectUri));
         body.add("grant_type", "authorization_code");
 
