@@ -51,8 +51,15 @@ import {
   mockAdminTickets
 } from './mockData';
 
+const resolveApiBaseUrl = (): string => {
+  const raw = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
+  if (!raw) return '/api';
+  const trimmed = raw.replace(/\/+$/, '');
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+};
+
 const api = axios.create({
-  baseURL: (import.meta as any).env?.VITE_API_BASE_URL || '/api',
+  baseURL: resolveApiBaseUrl(),
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
@@ -78,7 +85,11 @@ api.interceptors.response.use(
       const refreshToken = localStorage.getItem('finova_refresh_token');
       if (refreshToken) {
         try {
-          const res = await axios.post<AuthResponse>('/api/auth/refresh', { refreshToken });
+          const res = await axios.post<AuthResponse>(
+            `${resolveApiBaseUrl()}/auth/refresh`,
+            { refreshToken },
+            { timeout: 15000 }
+          );
           if (res.data.token) {
             localStorage.setItem('finova_token', res.data.token);
             if (res.data.refreshToken) {
@@ -91,7 +102,10 @@ api.interceptors.response.use(
           localStorage.removeItem('finova_token');
           localStorage.removeItem('finova_refresh_token');
           localStorage.removeItem('finova_user');
-          window.location.href = '/login';
+          if (!window.location.pathname.includes('/callback')) {
+            window.location.href = '/login';
+          }
+          return Promise.reject(error);
         }
       }
     }
@@ -362,7 +376,10 @@ export const googleApi = {
     if (effectiveRedirectUri) query.append('redirectUri', effectiveRedirectUri);
     return api.get<GoogleConnectResponse>(`/integrations/google/connect?${query.toString()}`);
   },
-  callback: (data: { code: string; state?: string; service?: string; redirectUri?: string }) => {
+  callback: (
+    data: { code: string; state?: string; service?: string; redirectUri?: string; error?: string },
+    config?: { signal?: AbortSignal; timeout?: number }
+  ) => {
     const payload = {
       ...data,
       redirectUri:
@@ -371,7 +388,10 @@ export const googleApi = {
           ? `${window.location.origin}/settings/connected-apps/callback`
           : undefined),
     };
-    return api.post<{ message: string }>('/integrations/google/callback', payload);
+    return api.post<{ message: string }>('/integrations/google/callback', payload, {
+      timeout: 25000,
+      ...config,
+    });
   },
   disconnect: (service: string) =>
     api.post<{ message: string }>(`/integrations/google/disconnect?service=${service}`),
@@ -405,14 +425,17 @@ export const googleApi = {
   getSyncHistory: () => api.get<GoogleSyncLog[]>('/integrations/google/sync-history'),
 
   // Public Google Auth & Two-Factor Email OTP
-  googleAuth: (data: {
-    idToken?: string;
-    code?: string;
-    collegeName?: string;
-    currency?: string;
-    redirectUri?: string;
-    state?: string;
-  }) => {
+  googleAuth: (
+    data: {
+      idToken?: string;
+      code?: string;
+      collegeName?: string;
+      currency?: string;
+      redirectUri?: string;
+      state?: string;
+    },
+    config?: { signal?: AbortSignal; timeout?: number }
+  ) => {
     const payload = {
       ...data,
       redirectUri:
@@ -421,7 +444,10 @@ export const googleApi = {
           ? `${window.location.origin}/settings/connected-apps/callback`
           : undefined),
     };
-    return api.post<GoogleAuthChallengeResponse>('/auth/google', payload);
+    return api.post<GoogleAuthChallengeResponse>('/auth/google', payload, {
+      timeout: 25000,
+      ...config,
+    });
   },
   verifyOtp: (data: { challengeId: string; otp: string }) =>
     api.post<AuthResponse>('/auth/otp/verify', data),

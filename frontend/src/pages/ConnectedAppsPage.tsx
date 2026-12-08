@@ -77,6 +77,8 @@ export const ConnectedAppsPage: React.FC = () => {
       setActionLoading(`connect-${serviceName}`);
       const res = await googleApi.getConnectUrl(serviceName);
       if (res.data?.authUrl) {
+        sessionStorage.setItem('finova_oauth_flow', 'CONNECT');
+        sessionStorage.setItem('finova_oauth_service', serviceName);
         window.location.href = res.data.authUrl;
       }
     } catch (err: any) {

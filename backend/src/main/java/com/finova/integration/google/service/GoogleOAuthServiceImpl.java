@@ -35,10 +35,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -132,7 +135,10 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         this.refreshTokenRepository = refreshTokenRepository;
         this.jwtTokenProvider = jwtTokenProvider;
         this.objectMapper = new ObjectMapper();
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(10000);
+        requestFactory.setReadTimeout(15000);
+        this.restTemplate = new RestTemplate(requestFactory);
     }
 
     private String getScopeForService(String serviceName) {
@@ -180,16 +186,61 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         return "http://localhost:8080/settings/connected-apps/callback";
     }
 
-    private String resolveCallbackRedirectUri(String state, String requestRedirectUri) {
-        String recordedRedirectUri = null;
-        if (state != null && !state.isBlank()) {
-            String stateToken = state.contains("_") ? state.split("_")[0] : state;
-            OAuthStateInfo stateInfo = pendingStates.remove(stateToken);
-            if (stateInfo != null && stateInfo.getRedirectUri() != null && !stateInfo.getRedirectUri().isBlank()) {
-                recordedRedirectUri = stateInfo.getRedirectUri();
+    private OAuthStateInfo validateAndConsumeState(String state, Long expectedUserId) {
+        if (state == null || state.isBlank()) {
+            throw new BadRequestException("Missing OAuth state parameter. Please retry connecting your Google account.");
+        }
+        cleanExpiredStates();
+        String stateToken = state.contains("_") ? state.split("_")[0] : state;
+        OAuthStateInfo stateInfo = pendingStates.remove(stateToken);
+        if (stateInfo == null) {
+            throw new BadRequestException("Invalid or expired OAuth state. Please retry connecting your Google account.");
+        }
+        if (Instant.now().isAfter(stateInfo.getCreatedAt().plus(15, ChronoUnit.MINUTES))) {
+            throw new BadRequestException("Your Google authorization session has expired. Please try again.");
+        }
+        if (expectedUserId != null) {
+            if (stateInfo.getUserId() == null || !Objects.equals(expectedUserId, stateInfo.getUserId())) {
+                throw new BadRequestException("OAuth state does not match the signed-in user. Please retry from Connected Apps.");
             }
         }
+        return stateInfo;
+    }
+
+    private String resolveCallbackRedirectUri(OAuthStateInfo stateInfo, String requestRedirectUri) {
+        String recordedRedirectUri = (stateInfo != null && stateInfo.getRedirectUri() != null && !stateInfo.getRedirectUri().isBlank())
+                ? stateInfo.getRedirectUri()
+                : null;
         return resolveRedirectUri(recordedRedirectUri != null ? recordedRedirectUri : requestRedirectUri);
+    }
+
+    private String truncateForLog(String value, int maxLength) {
+        if (value == null) return null;
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
+
+    private String mapGoogleTokenError(HttpStatusCodeException ex) {
+        String body = ex.getResponseBodyAsString();
+        String errorCode = "";
+        String errorDescription = "";
+        if (body != null && !body.isBlank()) {
+            try {
+                JsonNode root = objectMapper.readTree(body);
+                errorCode = root.path("error").asText("");
+                errorDescription = root.path("error_description").asText("");
+            } catch (Exception ignored) {
+                // Non-JSON error response; avoid forwarding raw upstream body
+            }
+        }
+        return switch (errorCode) {
+            case "invalid_grant" -> "Google authorization code has expired or was already used. Please retry connecting.";
+            case "redirect_uri_mismatch" -> "Google OAuth redirect URI mismatch. Please verify the callback URL configuration.";
+            case "invalid_client" -> "Google OAuth client credentials on the server are invalid.";
+            case "access_denied" -> "Google authorization was cancelled or permissions were denied.";
+            default -> !errorDescription.isBlank()
+                    ? "Google authorization failed: " + errorDescription
+                    : "Failed to complete Google OAuth exchange (HTTP " + ex.getStatusCode().value() + ").";
+        };
     }
 
     @Override
@@ -241,6 +292,9 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
     @Override
     @Transactional
     public void handleCallback(Long userId, String code, String state, String serviceName, String customRedirectUri) {
+        if (userId == null) {
+            throw new BadRequestException("Your session has expired. Please sign in again and retry connecting Google.");
+        }
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
@@ -248,14 +302,17 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
             throw new BadRequestException("Authorization code is required to complete Google OAuth.");
         }
 
-        if (clientId == null || clientId.isBlank() || clientId.contains("YOUR_") || clientId.startsWith("${")) {
+        if (!isConfigured()) {
             throw new BadRequestException("Google Cloud OAuth 2.0 is not configured on the server.");
         }
 
-        // Validate state & retrieve exact redirectUri used in authorization request
-        String effectiveRedirectUri = resolveCallbackRedirectUri(state, customRedirectUri);
+        // Strictly validate single-use OAuth state, user binding, and exact redirectUri
+        OAuthStateInfo stateInfo = validateAndConsumeState(state, userId);
+        String effectiveRedirectUri = resolveCallbackRedirectUri(stateInfo, customRedirectUri);
 
-        String service = serviceName != null ? serviceName.toUpperCase() : "AUTH";
+        String resolvedService = (stateInfo.getService() != null && !stateInfo.getService().isBlank())
+                ? stateInfo.getService().toUpperCase()
+                : (serviceName != null && !serviceName.isBlank() ? serviceName.toUpperCase() : "AUTH");
         try {
             // Exchange authorization code for real Google tokens
             Map<String, Object> tokenPayload = exchangeCodeForTokens(code, effectiveRedirectUri);
@@ -264,11 +321,29 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
             Integer expiresIn = (Integer) tokenPayload.get("expires_in");
             String scope = (String) tokenPayload.get("scope");
 
+            if (accessToken == null || accessToken.isBlank()) {
+                throw new BadRequestException("Google did not return a valid access token. Please retry connecting.");
+            }
+
             // Fetch Google user profile
             Map<String, Object> userInfo = fetchGoogleUserInfo(accessToken);
             String googleUserId = (String) userInfo.get("sub");
             String googleEmail = (String) userInfo.get("email");
             String profilePic = (String) userInfo.get("picture");
+
+            if (googleUserId == null || googleUserId.isBlank() || googleEmail == null || googleEmail.isBlank()) {
+                throw new BadRequestException("Unable to retrieve verified account details from Google. Please try again.");
+            }
+
+            // Ensure this Google account is not already bound to a different FINOVA user
+            Optional<GoogleAccount> existingGoogleAcc = googleAccountRepository.findByGoogleUserId(googleUserId);
+            if (existingGoogleAcc.isPresent() && !existingGoogleAcc.get().getUser().getId().equals(user.getId())) {
+                throw new BadRequestException("This Google account is already connected to another FINOVA user.");
+            }
+            Optional<OAuthAccount> existingOAuth = oauthAccountRepository.findByProviderAndProviderUserId("GOOGLE", googleUserId);
+            if (existingOAuth.isPresent() && !existingOAuth.get().getUser().getId().equals(user.getId())) {
+                throw new BadRequestException("This Google account is already linked to another FINOVA user.");
+            }
 
             Instant expiryInstant = Instant.now().plusSeconds(expiresIn != null ? expiresIn : 3600);
 
@@ -290,7 +365,9 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
 
             // Save or update encrypted GoogleOAuthToken
             String encryptedAccess = tokenEncryptionService.encrypt(accessToken);
-            String encryptedRefresh = refreshToken != null ? tokenEncryptionService.encrypt(refreshToken) : null;
+            String encryptedRefresh = (refreshToken != null && !refreshToken.isBlank())
+                    ? tokenEncryptionService.encrypt(refreshToken)
+                    : null;
 
             GoogleOAuthToken oauthToken = googleOAuthTokenRepository.findByUser(user)
                     .orElse(new GoogleOAuthToken(null, user, encryptedAccess, encryptedRefresh, expiryInstant, Instant.now(), Instant.now()));
@@ -303,24 +380,34 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
             oauthToken.setUpdatedAt(Instant.now());
             googleOAuthTokenRepository.save(oauthToken);
 
-            // Connect this specific integration service (and AUTH)
-            updateServiceIntegration(user, service, scope != null ? scope : getScopeForService(service));
-            if (!"AUTH".equals(service)) {
+            // Connect this specific integration service (and AUTH; expand ALL to individual services)
+            String effectiveScope = (scope != null && !scope.isBlank()) ? scope : getScopeForService(resolvedService);
+            updateServiceIntegration(user, resolvedService, effectiveScope);
+            if ("ALL".equals(resolvedService)) {
+                updateServiceIntegration(user, "CALENDAR", getScopeForService("CALENDAR"));
+                updateServiceIntegration(user, "SHEETS", getScopeForService("SHEETS"));
+                updateServiceIntegration(user, "DRIVE", getScopeForService("DRIVE"));
+                updateServiceIntegration(user, "GMAIL", getScopeForService("GMAIL"));
+            }
+            if (!"AUTH".equals(resolvedService)) {
                 updateServiceIntegration(user, "AUTH", "openid email profile");
             }
 
             // Record sync log
             googleSyncLogRepository.save(new GoogleSyncLog(
-                    null, user, service, "SUCCESS", null, "Service " + service + " connected successfully.", Instant.now()
+                    null, user, resolvedService, "SUCCESS", null, "Service " + resolvedService + " connected successfully.", Instant.now()
             ));
 
-            log.info("Successfully linked Google service '{}' for user ID {}", service, userId);
+            log.info("Successfully linked Google service '{}' for user ID {}", resolvedService, userId);
         } catch (BadRequestException bre) {
             throw bre;
         } catch (Exception e) {
-            log.error("Failed to complete Google OAuth callback for user ID {}: {}", userId, e.getMessage(), e);
+            log.error("Failed to complete Google OAuth callback for user ID {}: {}", userId, e.getMessage());
             googleSyncLogRepository.save(new GoogleSyncLog(
-                    null, user, service, "FAILED", e.getMessage(), "OAuth exchange failed: " + e.getMessage(), Instant.now()
+                    null, user, resolvedService, "FAILED",
+                    truncateForLog(e.getMessage(), 1900),
+                    truncateForLog("OAuth exchange failed: " + e.getMessage(), 950),
+                    Instant.now()
             ));
             throw new BadRequestException("Google integration failed: " + e.getMessage());
         }
@@ -533,8 +620,9 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
                     throw new BadRequestException("Google Cloud OAuth 2.0 is not configured. Please set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend environment variables.");
                 }
 
-                // Determine effective redirect URI from recorded OAuth state or request
-                String effectiveRedirectUri = resolveCallbackRedirectUri(request.getState(), request.getRedirectUri());
+                // Validate OAuth state & determine exact redirect URI used in authorization request
+                OAuthStateInfo stateInfo = validateAndConsumeState(request.getState(), null);
+                String effectiveRedirectUri = resolveCallbackRedirectUri(stateInfo, request.getRedirectUri());
 
                 // Exchange code for Google tokens using exact matching redirect URI
                 Map<String, Object> tokenPayload = exchangeCodeForTokens(request.getCode(), effectiveRedirectUri);
@@ -717,7 +805,14 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         body.add("grant_type", "authorization_code");
 
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(body, headers);
-        ResponseEntity<String> response = restTemplate.postForEntity(GOOGLE_TOKEN_URL, request, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.postForEntity(GOOGLE_TOKEN_URL, request, String.class);
+        } catch (HttpStatusCodeException ex) {
+            throw new BadRequestException(mapGoogleTokenError(ex));
+        } catch (ResourceAccessException ex) {
+            throw new BadRequestException("Timed out connecting to Google authentication servers. Please retry.");
+        }
 
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
             throw new BadRequestException("Failed to exchange Google authorization code. Please verify redirect_uri and client credentials in Google Cloud Console.");
@@ -739,7 +834,14 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         headers.setBearerAuth(accessToken);
         HttpEntity<Void> request = new HttpEntity<>(headers);
 
-        ResponseEntity<String> response = restTemplate.exchange(GOOGLE_USERINFO_URL, HttpMethod.GET, request, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.exchange(GOOGLE_USERINFO_URL, HttpMethod.GET, request, String.class);
+        } catch (HttpStatusCodeException ex) {
+            throw new BadRequestException("Unable to verify Google profile information (HTTP " + ex.getStatusCode().value() + ").");
+        } catch (ResourceAccessException ex) {
+            throw new BadRequestException("Timed out retrieving Google profile information. Please retry.");
+        }
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
             throw new BadRequestException("Failed to fetch Google profile info.");
         }
@@ -756,7 +858,14 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
 
     private Map<String, Object> verifyGoogleIdToken(String idToken) throws Exception {
         String verifyUrl = "https://oauth2.googleapis.com/tokeninfo?id_token=" + idToken;
-        ResponseEntity<String> response = restTemplate.getForEntity(verifyUrl, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.getForEntity(verifyUrl, String.class);
+        } catch (HttpStatusCodeException ex) {
+            throw new BadRequestException("Google ID token is invalid or expired.");
+        } catch (ResourceAccessException ex) {
+            throw new BadRequestException("Timed out verifying Google ID token. Please retry.");
+        }
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
             throw new BadRequestException("Google ID token is invalid or expired.");
         }
@@ -807,8 +916,11 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
+        OAuthStateInfo stateInfo = validateAndConsumeState(state, userId);
+        String effectiveRedirectUri = resolveCallbackRedirectUri(stateInfo, redirectUri);
+
         try {
-            Map<String, Object> tokenPayload = exchangeCodeForTokens(code, redirectUri);
+            Map<String, Object> tokenPayload = exchangeCodeForTokens(code, effectiveRedirectUri);
             String idToken = (String) tokenPayload.get("id_token");
             Map<String, Object> claims = verifyGoogleIdToken(idToken);
 

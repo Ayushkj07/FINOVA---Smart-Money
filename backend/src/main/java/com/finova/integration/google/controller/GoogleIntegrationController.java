@@ -8,6 +8,7 @@ import com.finova.integration.google.service.*;
 import com.finova.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -63,8 +64,22 @@ public class GoogleIntegrationController {
     public ResponseEntity<Map<String, String>> handleCallback(
             @AuthenticationPrincipal UserPrincipal userPrincipal,
             @RequestBody GoogleCallbackRequest request) {
+        if (userPrincipal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Your session has expired. Please sign in again and retry connecting Google."));
+        }
+        if (request == null) {
+            throw new BadRequestException("OAuth callback payload is required.");
+        }
+        if (request.getError() != null && !request.getError().isBlank()) {
+            String errorCode = request.getError().trim().toLowerCase();
+            if ("access_denied".equals(errorCode)) {
+                throw new BadRequestException("Google authorization was cancelled or permissions were denied.");
+            }
+            throw new BadRequestException("Google authorization returned an error: " + request.getError().trim());
+        }
         googleOAuthService.handleCallback(userPrincipal.getId(), request.getCode(), request.getState(), request.getServiceName(), request.getRedirectUri());
-        return ResponseEntity.ok(Map.of("message", "Google service connected successfully."));
+        return ResponseEntity.ok(Map.of("message", "Google account connected successfully."));
     }
 
     @PostMapping("/disconnect")

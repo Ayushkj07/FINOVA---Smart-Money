@@ -32,6 +32,8 @@ export const RegisterPage: React.FC = () => {
       const res = await googleApi.getConnectUrl('AUTH', redirectUri);
       const url = res.data?.authUrl;
       if (url && url.startsWith('http')) {
+        sessionStorage.setItem('finova_oauth_flow', 'LOGIN');
+        sessionStorage.setItem('finova_oauth_service', 'AUTH');
         window.location.href = url;
         return;
       }
