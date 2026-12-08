@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { PublicFooter } from '../components/common/PublicFooter';
 import {
   Sparkles,
   ArrowRight,
@@ -414,24 +415,7 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* 9. FOOTER */}
-      <footer className="bg-white border-t border-finova-border py-12">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center">
-              <span className="text-white font-black text-sm">F</span>
-            </div>
-            <span className="font-extrabold text-base text-finova-text">FINOVA</span>
-            <span className="text-xs text-finova-muted">© 2026 FINOVA Platform. All rights reserved.</span>
-          </div>
-
-          <div className="flex items-center gap-6 text-xs text-finova-muted font-medium">
-            <span>Educational Fintech Platform</span>
-            <span>Privacy Policy</span>
-            <span>Terms of Service</span>
-            <span>Security</span>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter />
     </div>
   );
 };

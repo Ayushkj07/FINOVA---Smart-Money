@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { googleApi } from '../services/api';
+import { PublicFooter } from '../components/common/PublicFooter';
 import { User, Mail, Lock, GraduationCap, Coins, ArrowRight, AlertCircle, ShieldCheck } from 'lucide-react';
 
 export const RegisterPage: React.FC = () => {
@@ -291,8 +292,14 @@ export const RegisterPage: React.FC = () => {
                 />
                 <span className="text-xs text-finova-muted leading-relaxed">
                   I agree to the{' '}
-                  <span className="text-primary font-bold hover:underline">Terms and Conditions</span> and acknowledge the{' '}
-                  <span className="text-primary font-bold hover:underline">Privacy Policy</span>.
+                  <Link to="/terms" className="text-primary font-bold hover:underline">
+                    Terms of Service
+                  </Link>{' '}
+                  and acknowledge the{' '}
+                  <Link to="/privacy-policy" className="text-primary font-bold hover:underline">
+                    Privacy Policy
+                  </Link>
+                  .
                 </span>
               </label>
             </div>
@@ -351,6 +358,7 @@ export const RegisterPage: React.FC = () => {
           </p>
         </div>
       </div>
+      <PublicFooter compact />
     </div>
   );
 };

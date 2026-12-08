@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { PublicFooter } from '../components/common/PublicFooter';
 import { ShieldCheck, ArrowRight, RefreshCw, AlertCircle, CheckCircle2, ArrowLeft, Mail } from 'lucide-react';
 
 export const OtpVerificationPage: React.FC = () => {
@@ -292,6 +293,7 @@ export const OtpVerificationPage: React.FC = () => {
           </div>
         </div>
       </div>
+      <PublicFooter compact />
     </div>
   );
 };

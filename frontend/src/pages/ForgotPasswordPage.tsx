@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, ArrowLeft, ArrowRight, CheckCircle2, AlertCircle } from 'lucide-react';
 import { authApi } from '../services/api';
+import { PublicFooter } from '../components/common/PublicFooter';
 
 export const ForgotPasswordPage: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -114,6 +115,7 @@ export const ForgotPasswordPage: React.FC = () => {
           )}
         </div>
       </div>
+      <PublicFooter compact />
     </div>
   );
 };

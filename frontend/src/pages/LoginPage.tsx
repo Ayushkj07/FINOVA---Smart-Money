@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { googleApi } from '../services/api';
+import { PublicFooter } from '../components/common/PublicFooter';
 import { Lock, Mail, ArrowRight, AlertCircle, Info } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -222,6 +223,7 @@ export const LoginPage: React.FC = () => {
           </p>
         </div>
       </div>
+      <PublicFooter compact />
     </div>
   );
 };
