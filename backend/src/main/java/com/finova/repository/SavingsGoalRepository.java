@@ -12,6 +12,7 @@ import java.util.List;
 @Repository
 public interface SavingsGoalRepository extends JpaRepository<SavingsGoal, Long> {
     List<SavingsGoal> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<SavingsGoal> findByUserIdOrderByTargetDateAsc(Long userId);
     
     @Query("SELECT COALESCE(SUM(sg.currentAmount), 0) FROM SavingsGoal sg WHERE sg.user.id = :userId")
     BigDecimal sumTotalSavingsByUserId(@Param("userId") Long userId);

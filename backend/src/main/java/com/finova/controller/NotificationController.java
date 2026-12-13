@@ -53,6 +53,13 @@ public class NotificationController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/evaluate-alerts")
+    @Operation(summary = "Run personalized fraud, goal, learning, and awareness alert check")
+    public ResponseEntity<Map<String, Object>> evaluateAlerts(@AuthenticationPrincipal UserPrincipal userPrincipal) {
+        List<String> triggered = notificationService.evaluateAndSendUserAlerts(userPrincipal.getId());
+        return ResponseEntity.ok(Map.of("triggeredCount", triggered.size(), "alerts", triggered));
+    }
+
     public NotificationController(NotificationService notificationService) {
         this.notificationService = notificationService;
     }

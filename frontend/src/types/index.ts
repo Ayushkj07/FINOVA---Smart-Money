@@ -329,7 +329,7 @@ export interface NotificationItem {
   id: number;
   title: string;
   message: string;
-  type: 'BUDGET_ALERT' | 'BILL_REMINDER' | 'GOAL_MILESTONE' | 'AI_TIP' | 'SYSTEM';
+  type: 'BUDGET_ALERT' | 'BILL_REMINDER' | 'GOAL_MILESTONE' | 'AI_TIP' | 'SYSTEM' | 'FRAUD_ALERT' | 'GOAL_REMINDER' | 'LEARNING_REMINDER' | 'AWARENESS_ALERT';
   isRead: boolean;
   actionUrl?: string;
   createdAt: string;

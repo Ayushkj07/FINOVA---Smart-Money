@@ -36,7 +36,7 @@ public class FinancialReport {
     @Column(name = "savings_rate", nullable = false, precision = 5, scale = 2)
     private BigDecimal savingsRate;
 
-    @Column(name = "summary_json", length = 2000)
+    @Column(name = "summary_json", columnDefinition = "TEXT")
     private String summaryJson;
 
     @Column(name = "generated_at", updatable = false)

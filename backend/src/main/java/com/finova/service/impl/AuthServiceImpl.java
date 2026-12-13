@@ -282,8 +282,8 @@ public class AuthServiceImpl implements AuthService {
                 .monthlyAllowance(profile != null ? profile.getMonthlyAllowance() : null)
                 .financialGoalSummary(profile != null ? profile.getFinancialGoalSummary() : null)
                 .timezone(profile != null ? profile.getTimezone() : "Asia/Kolkata")
-                .notificationEmailEnabled(profile != null && profile.getNotificationEmailEnabled())
-                .notificationInAppEnabled(profile != null && profile.getNotificationInAppEnabled())
+                .notificationEmailEnabled(profile != null && Boolean.TRUE.equals(profile.getNotificationEmailEnabled()))
+                .notificationInAppEnabled(profile != null && Boolean.TRUE.equals(profile.getNotificationInAppEnabled()))
                 .build();
     }
 

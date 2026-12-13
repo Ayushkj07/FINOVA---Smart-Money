@@ -1,16 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Bell, Sparkles, User, LogOut, Settings, CheckCheck, ExternalLink, Blocks } from 'lucide-react';
+import { Bell, Sparkles, User, LogOut, Settings, CheckCheck, ExternalLink, Blocks, Menu, Globe } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage, SupportedLang } from '../../contexts/LanguageContext';
 import { notificationApi } from '../../services/api';
 import { NotificationItem } from '../../types';
 
 interface NavbarProps {
   title?: string;
+  onMenuClick?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ title = 'Financial Dashboard' }) => {
+export const Navbar: React.FC<NavbarProps> = ({ title = 'Financial Dashboard', onMenuClick }) => {
   const { user, logout, isAdmin } = useAuth();
+  const { language, setLanguage, t } = useLanguage();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -45,25 +48,52 @@ export const Navbar: React.FC<NavbarProps> = ({ title = 'Financial Dashboard' })
   };
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-20 px-8 bg-white/90 backdrop-blur-md border-b border-finova-border">
-      {/* Title & Greeting */}
-      <div>
-        <h1 className="text-xl font-bold text-finova-text tracking-tight">{title}</h1>
-        <p className="text-xs text-finova-muted">
-          Welcome back, <span className="font-semibold text-primary">{user?.fullName || 'Student'}</span>
-          {user?.collegeName && <span className="hidden sm:inline"> • {user.collegeName}</span>}
-        </p>
+    <header className="sticky top-0 z-30 flex items-center justify-between h-20 px-4 sm:px-8 bg-white/95 backdrop-blur-md border-b border-finova-border">
+      {/* Mobile Menu + Title & Greeting */}
+      <div className="flex items-center gap-3 min-w-0">
+        {onMenuClick && (
+          <button
+            type="button"
+            onClick={onMenuClick}
+            aria-label="Open navigation menu"
+            className="lg:hidden p-2 rounded-xl border border-finova-border bg-white text-finova-text hover:bg-lavender-50 transition-colors"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold text-finova-text tracking-tight truncate">{title}</h1>
+          <p className="text-xs text-finova-muted truncate">
+            {t('common.welcome')}, <span className="font-semibold text-primary">{user?.fullName || 'Student'}</span>
+            {user?.collegeName && <span className="hidden sm:inline"> • {user.collegeName}</span>}
+          </p>
+        </div>
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-4">
-        {/* FINOVA AI Assistant Quick Pill */}
+      <div className="flex items-center gap-2 sm:gap-3">
+        {/* Language Selector (EN / HI / MR) */}
+        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-finova-border bg-white text-xs font-medium text-finova-text">
+          <Globe className="w-3.5 h-3.5 text-primary" />
+          <select
+            aria-label="Select Language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value as SupportedLang)}
+            className="bg-transparent text-xs font-semibold text-finova-text focus:outline-none cursor-pointer"
+          >
+            <option value="en">EN</option>
+            <option value="hi">HI</option>
+            <option value="mr">MR</option>
+          </select>
+        </div>
+
+        {/* FINOVA AI Learning Assistant Quick Pill */}
         <button
-          onClick={() => navigate('/ai')}
+          onClick={() => navigate('/learning-assistant')}
           className="hidden md:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-lavender-100 text-primary-dark border border-lavender-200 hover:bg-lavender-200 transition-all duration-150 shadow-sm"
         >
           <Sparkles className="w-3.5 h-3.5 text-primary" />
-          <span>Ask FINOVA AI</span>
+          <span>{t('nav.askAi')}</span>
         </button>
 
         {/* Notifications Center Popover */}
@@ -134,6 +164,15 @@ export const Navbar: React.FC<NavbarProps> = ({ title = 'Financial Dashboard' })
                     </div>
                   ))
                 )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-finova-border bg-secondary-bg text-center">
+                <Link
+                  to="/notifications"
+                  onClick={() => setShowNotifications(false)}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  Open Notifications & Fraud Alerts →
+                </Link>
               </div>
             </div>
           )}

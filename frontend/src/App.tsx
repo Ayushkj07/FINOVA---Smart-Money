@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { LanguageProvider } from './contexts/LanguageContext';
 import { AppLayout } from './layouts/AppLayout';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 
@@ -26,6 +27,19 @@ import { GoogleCallbackPage } from './pages/GoogleCallbackPage';
 import { OtpVerificationPage } from './pages/OtpVerificationPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { TermsOfServicePage } from './pages/TermsOfServicePage';
+import { ScamDetectorPage } from './pages/ScamDetectorPage';
+import { MisinformationCheckerPage } from './pages/MisinformationCheckerPage';
+import { FinfluencerCheckerPage } from './pages/FinfluencerCheckerPage';
+import { InvestmentRiskAnalyzerPage } from './pages/InvestmentRiskAnalyzerPage';
+import { LearningAssistantPage } from './pages/LearningAssistantPage';
+import { LearningHubPage } from './pages/LearningHubPage';
+import { VirtualTradingPage } from './pages/VirtualTradingPage';
+import { AwarenessCentrePage } from './pages/AwarenessCentrePage';
+import { SmartHealthScorePage } from './pages/SmartHealthScorePage';
+import { SmartGoalPlannerPage } from './pages/SmartGoalPlannerPage';
+import { KnowledgeAssessmentPage } from './pages/KnowledgeAssessmentPage';
+import { AiReportsPage } from './pages/AiReportsPage';
+import { NotificationsAndReportsPage } from './pages/NotificationsAndReportsPage';
 
 // Route Guards
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -73,7 +87,8 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <BrowserRouter>
         <AuthProvider>
-          <Routes>
+          <LanguageProvider>
+            <Routes>
             {/* Public Landing & Auth Routes */}
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
@@ -108,6 +123,22 @@ export const App: React.FC = () => {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
 
+              {/* FINOVA 2.0: Investor Protection, Education, Trading & Intelligence */}
+              <Route path="/learning-assistant" element={<LearningAssistantPage />} />
+              <Route path="/investor-protection/scam-detector" element={<ScamDetectorPage />} />
+              <Route path="/investor-protection/misinformation" element={<MisinformationCheckerPage />} />
+              <Route path="/investor-protection/finfluencer" element={<FinfluencerCheckerPage />} />
+              <Route path="/investor-protection/risk-analyzer" element={<InvestmentRiskAnalyzerPage />} />
+              <Route path="/investor-protection/report" element={<NotificationsAndReportsPage defaultTab="REPORT" />} />
+              <Route path="/learning-hub" element={<LearningHubPage />} />
+              <Route path="/virtual-trading" element={<VirtualTradingPage />} />
+              <Route path="/financial-health" element={<SmartHealthScorePage />} />
+              <Route path="/goal-planner" element={<SmartGoalPlannerPage />} />
+              <Route path="/knowledge-assessment" element={<KnowledgeAssessmentPage />} />
+              <Route path="/financial-reports" element={<AiReportsPage />} />
+              <Route path="/investor-awareness" element={<AwarenessCentrePage />} />
+              <Route path="/notifications" element={<NotificationsAndReportsPage defaultTab="NOTIFICATIONS" />} />
+
               {/* Admin only */}
               <Route
                 path="/admin"
@@ -121,7 +152,8 @@ export const App: React.FC = () => {
 
             {/* Catch-all redirect */}
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            </Routes>
+          </LanguageProvider>
         </AuthProvider>
       </BrowserRouter>
     </ErrorBoundary>

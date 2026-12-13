@@ -155,3 +155,39 @@ The frontend starts at `http://localhost:5173`.
 | **Demo Admin** | `admin@finova.com` | `Admin@1234` |
 
 *Both credentials can also be autofilled with one click using the demo buttons on the `/login` page.*
+
+---
+
+## 7. FINOVA 2.0 Modules (NISM Ideathon 2026)
+
+- **AI Investor Protection (`/investor-protection/*`)**: AI Investment Scam Detector (text, screenshot/PDF OCR, risk 0–100 + warning signs), Financial Misinformation Detector (SEBI/RBI/NSE/BSE references + flag workflow), Finfluencer Credibility Checker, and Explainable Investment Risk Analyzer.
+- **Financial Education (`/learning-assistant`, `/learning-hub`, `/knowledge-assessment`, `/investor-awareness`)**: Multilingual (English, Hindi, Marathi) AI Financial Learning Assistant, Interactive Learning Hub with quizzes and PDF completion certificates, Timed & Untimed Investment Knowledge Assessments with weak-topic recommendations, and SEBI Investor Awareness Centre (SEBI SCORES & RBI Sachet resources).
+- **Virtual Trading Simulator (`/virtual-trading`)**: ₹1,00,000 simulated portfolio, holdings/P&L tracking, transaction history, watchlist, reset simulation, and anonymized leaderboard using clearly labelled sample Indian market data (or live Alpha Vantage quotes when `MARKET_DATA_API_KEY` is configured).
+- **Smart Financial Intelligence (`/financial-health`, `/goal-planner`, `/financial-reports`)**: 5-pillar Personalised Financial Health Score, Smart Financial Goal Planner with monthly targets and reminders, and AI Monthly/Yearly Financial Report Generator with OpenPDF downloads.
+- **Platform Capabilities (`/notifications`, `/admin`)**: Multilingual switcher (EN/HI/MR), Notification & Fraud Alert preferences, Secure Document Upload (`JPG`/`PNG`/`PDF`/`TXT`), User Scam Reporting & AI Feedback tracker, and role-gated Admin Command Center (`/api/admin/v2/*`).
+
+---
+
+## 8. Environment Variables (Render & Vercel)
+
+Configure the following environment variables before deploying FINOVA 2.0 to production:
+
+### Backend (Render)
+| Variable | Purpose |
+|---|---|
+| `SPRING_PROFILES_ACTIVE` | Set to `prod` |
+| `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | Managed MySQL 8 JDBC URL (`jdbc:mysql://...`) and credentials |
+| `JWT_SECRET` | Strong Base64/random secret for JWT signing |
+| `FRONTEND_URL` | Deployed frontend URL (CORS & OAuth redirect origin) |
+| `GEMINI_API_KEY` | Optional Google Gemini API key for AI analyses, chatbot & image OCR (falls back safely when unset) |
+| `GEMINI_MODEL` | Gemini model ID (default: `gemini-2.5-flash`) |
+| `AI_RATE_LIMIT_PER_HOUR` | Per-user hourly AI gateway request limit (default: `30`) |
+| `MARKET_DATA_API_KEY` | Optional Alpha Vantage API key for live quotes (sample market dataset is labelled clearly if unset) |
+| `MAX_UPLOAD_BYTES` | Maximum secure upload size in bytes (default: `5242880` = 5 MB) |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Email verification & fraud/goal alert email delivery via Resend HTTPS API |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` / `GOOGLE_TOKEN_ENCRYPTION_KEY` | Google OAuth & encrypted Connected Apps integration |
+
+### Frontend (Vercel)
+| Variable | Purpose |
+|---|---|
+| `VITE_API_BASE_URL` | Deployed Render backend base URL including `/api` (e.g. `https://finova-backend-dno8.onrender.com/api`) |

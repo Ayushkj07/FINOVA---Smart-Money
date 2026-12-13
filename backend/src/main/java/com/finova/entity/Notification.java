@@ -1,5 +1,6 @@
 package com.finova.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.finova.entity.enums.NotificationType;
 import jakarta.persistence.*;
 import java.time.Instant;
@@ -16,6 +17,7 @@ public class Notification {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
@@ -27,7 +29,7 @@ public class Notification {
     private String message;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 50)
+    @Column(nullable = false, columnDefinition = "VARCHAR(50)")
     private NotificationType type;
 
     @Column(name = "is_read")

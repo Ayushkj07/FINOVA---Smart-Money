@@ -14,16 +14,26 @@ import {
   Check,
   X
 } from 'lucide-react';
-import { adminApi } from '../services/api';
+import { adminApi, adminV2Api } from '../services/api';
 import { AdminStats, UserAdminView, SupportTicket } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 
 export const AdminPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'USERS' | 'TICKETS' | 'LOGS'>('USERS');
+  const [activeTab, setActiveTab] = useState<'USERS' | 'TICKETS' | 'LOGS' | 'REPORTS' | 'LEARNING' | 'RESOURCES'>('USERS');
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [v2Stats, setV2Stats] = useState<any | null>(null);
   const [users, setUsers] = useState<UserAdminView[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [userReports, setUserReports] = useState<any[]>([]);
+  const [aiFeedback, setAiFeedback] = useState<any[]>([]);
+  const [modules, setModules] = useState<any[]>([]);
+  const [quizzes, setQuizzes] = useState<any[]>([]);
+  const [resources, setResources] = useState<any[]>([]);
+  const [broadcast, setBroadcast] = useState({ title: '', message: '', type: 'AWARENESS_ALERT' });
+  const [newModule, setNewModule] = useState({ title: '', category: 'FRAUD_PREVENTION', difficulty: 'BEGINNER', summary: '', contentEn: '', readingSourceName: 'SEBI', readingSourceUrl: 'https://investor.sebi.gov.in' });
+  const [newResource, setNewResource] = useState({ category: 'SEBI_FRAUD', title: '', summary: '', officialSource: 'SEBI', officialUrl: 'https://www.sebi.gov.in' });
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Search
@@ -36,17 +46,29 @@ export const AdminPage: React.FC = () => {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      const [statsRes, usersRes, ticketsRes, logsRes] = await Promise.allSettled([
+      const [statsRes, usersRes, ticketsRes, logsRes, v2Res, repRes, fbRes, modRes, quizRes, resRes] = await Promise.allSettled([
         adminApi.getStats(),
         adminApi.getUsers(),
         adminApi.getTickets(),
         adminApi.getAuditLogs(),
+        adminV2Api.getAnalytics(),
+        adminV2Api.listReports(),
+        adminV2Api.listAiFeedback(),
+        adminV2Api.listModules(),
+        adminV2Api.listQuizzes(),
+        adminV2Api.listResources(),
       ]);
 
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
       if (usersRes.status === 'fulfilled') setUsers(usersRes.value.data);
       if (ticketsRes.status === 'fulfilled') setTickets(ticketsRes.value.data);
       if (logsRes.status === 'fulfilled') setAuditLogs(logsRes.value.data);
+      if (v2Res.status === 'fulfilled') setV2Stats(v2Res.value.data);
+      if (repRes.status === 'fulfilled') setUserReports(repRes.value.data);
+      if (fbRes.status === 'fulfilled') setAiFeedback(fbRes.value.data);
+      if (modRes.status === 'fulfilled') setModules(modRes.value.data);
+      if (quizRes.status === 'fulfilled') setQuizzes(quizRes.value.data);
+      if (resRes.status === 'fulfilled') setResources(resRes.value.data);
     } catch (err) {
       console.error('Failed to load admin data', err);
     } finally {
@@ -104,7 +126,7 @@ export const AdminPage: React.FC = () => {
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1.5 p-1 bg-white border border-finova-border rounded-xl shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-white border border-finova-border rounded-xl shadow-xs">
           <button
             onClick={() => setActiveTab('USERS')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -116,6 +138,36 @@ export const AdminPage: React.FC = () => {
             Students ({users.length})
           </button>
           <button
+            onClick={() => setActiveTab('REPORTS')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'REPORTS'
+                ? 'bg-lavender-100 text-primary-dark shadow-xs'
+                : 'text-finova-muted hover:text-finova-text'
+            }`}
+          >
+            Scam Reports &amp; AI ({userReports.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('LEARNING')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'LEARNING'
+                ? 'bg-lavender-100 text-primary-dark shadow-xs'
+                : 'text-finova-muted hover:text-finova-text'
+            }`}
+          >
+            Learning &amp; Quizzes ({modules.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('RESOURCES')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'RESOURCES'
+                ? 'bg-lavender-100 text-primary-dark shadow-xs'
+                : 'text-finova-muted hover:text-finova-text'
+            }`}
+          >
+            Resources &amp; Broadcasts
+          </button>
+          <button
             onClick={() => setActiveTab('TICKETS')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
               activeTab === 'TICKETS'
@@ -123,7 +175,7 @@ export const AdminPage: React.FC = () => {
                 : 'text-finova-muted hover:text-finova-text'
             }`}
           >
-            Support Tickets ({tickets.filter((t) => t.status === 'OPEN').length})
+            Tickets ({tickets.filter((t) => t.status === 'OPEN').length})
           </button>
           <button
             onClick={() => setActiveTab('LOGS')}
@@ -137,6 +189,37 @@ export const AdminPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {adminNotice && (
+        <div className="p-3 rounded-2xl bg-sage-50 border border-sage-200 text-xs text-sage-700 font-semibold">
+          {adminNotice}
+        </div>
+      )}
+
+      {v2Stats && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="p-4 rounded-2xl bg-white border border-finova-border text-xs">
+            <span className="text-finova-muted font-semibold">Scam Scans</span>
+            <p className="text-lg font-extrabold text-finova-text mt-0.5">{v2Stats.totalScamAnalyses}</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-white border border-finova-border text-xs">
+            <span className="text-finova-muted font-semibold">Fact Checks</span>
+            <p className="text-lg font-extrabold text-primary mt-0.5">{v2Stats.totalMisinformationChecks}</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-white border border-finova-border text-xs">
+            <span className="text-finova-muted font-semibold">Pending Reports</span>
+            <p className="text-lg font-extrabold text-finova-danger mt-0.5">{v2Stats.pendingUserReports}</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-white border border-finova-border text-xs">
+            <span className="text-finova-muted font-semibold">Virtual Portfolios</span>
+            <p className="text-lg font-extrabold text-sage-700 mt-0.5">{v2Stats.virtualPortfoliosCount}</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-white border border-finova-border text-xs">
+            <span className="text-finova-muted font-semibold">AI Audit Logs</span>
+            <p className="text-lg font-extrabold text-finova-text mt-0.5">{v2Stats.aiAuditsCount}</p>
+          </div>
+        </div>
+      )}
 
       {/* METRIC OVERVIEW CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -305,6 +388,138 @@ export const AdminPage: React.FC = () => {
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 4: SCAM REPORTS & AI FEEDBACK */}
+      {activeTab === 'REPORTS' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-2xl border border-finova-border p-5 space-y-3">
+            <h3 className="text-sm font-extrabold text-finova-text">Reported Scams &amp; User Reports ({userReports.length})</h3>
+            <div className="space-y-2.5 max-h-96 overflow-y-auto">
+              {userReports.map((r) => (
+                <div key={r.id} className="p-3.5 rounded-xl bg-secondary-bg border border-finova-border text-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-finova-text">{r.title}</span>
+                    <span className="px-2 py-0.5 rounded bg-lavender-100 text-primary text-[10px] font-bold">{r.status}</span>
+                  </div>
+                  <p className="text-finova-muted">{r.description}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(['UNDER_REVIEW', 'RESOLVED', 'DISMISSED'] as const).map((st) => (
+                      <button
+                        key={st}
+                        onClick={async () => {
+                          await adminV2Api.updateReportStatus(r.id, st, `Reviewed as ${st}`);
+                          setAdminNotice(`Report #${r.id} marked ${st}.`);
+                          await fetchAdminData();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-finova-border hover:border-primary text-[11px] font-semibold"
+                      >
+                        Mark {st.replace('_', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {userReports.length === 0 && <p className="text-xs text-finova-muted">No user scam reports submitted yet.</p>}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-finova-border p-5 space-y-3">
+            <h3 className="text-sm font-extrabold text-finova-text">Flagged AI Misinformation Feedback ({aiFeedback.length})</h3>
+            <div className="space-y-2.5 max-h-96 overflow-y-auto">
+              {aiFeedback.map((fb) => (
+                <div key={fb.id} className="p-3.5 rounded-xl bg-red-50/40 border border-red-200 text-xs space-y-1">
+                  <p className="font-bold text-finova-text">Verdict: {fb.verdict} ({fb.confidenceScore}%)</p>
+                  <p className="text-finova-muted">{fb.inputText}</p>
+                  <p className="text-finova-danger font-semibold">User feedback: {fb.userFeedbackNote}</p>
+                </div>
+              ))}
+              {aiFeedback.length === 0 && <p className="text-xs text-finova-muted">No flagged AI checks right now.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: LEARNING MODULES & QUIZZES */}
+      {activeTab === 'LEARNING' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await adminV2Api.createModule(newModule);
+              setNewModule({ title: '', category: 'FRAUD_PREVENTION', difficulty: 'BEGINNER', summary: '', contentEn: '', readingSourceName: 'SEBI', readingSourceUrl: 'https://investor.sebi.gov.in' });
+              setAdminNotice('Learning module published.');
+              await fetchAdminData();
+            }}
+            className="lg:col-span-5 bg-white rounded-2xl border border-finova-border p-5 space-y-3 text-xs"
+          >
+            <h3 className="text-sm font-extrabold text-finova-text">Publish Learning Module</h3>
+            <input required placeholder="Module Title" value={newModule.title} onChange={(e) => setNewModule((m) => ({ ...m, title: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <input required placeholder="Short Summary" value={newModule.summary} onChange={(e) => setNewModule((m) => ({ ...m, summary: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <textarea required rows={3} placeholder="Lesson Content (EN)" value={newModule.contentEn} onChange={(e) => setNewModule((m) => ({ ...m, contentEn: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-primary text-white font-bold">Add Learning Module</button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-finova-border p-5 space-y-3 text-xs">
+            <h3 className="text-sm font-extrabold text-finova-text">Published Modules ({modules.length}) &amp; Quizzes ({quizzes.length})</h3>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {modules.map((m) => (
+                <div key={m.id} className="p-3 rounded-xl bg-secondary-bg border border-finova-border flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-finova-text">{m.title}</p>
+                    <p className="text-finova-muted">{m.category} • {m.difficulty}</p>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      await adminV2Api.deleteModule(m.id);
+                      await fetchAdminData();
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-finova-danger border border-red-200 hover:bg-red-50 font-semibold"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: RESOURCES & BROADCAST ALERTS */}
+      {activeTab === 'RESOURCES' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await adminV2Api.broadcastNotification(broadcast);
+              setBroadcast({ title: '', message: '', type: 'AWARENESS_ALERT' });
+              setAdminNotice('Broadcast awareness alert sent to all active users.');
+            }}
+            className="bg-white rounded-2xl border border-finova-border p-5 space-y-3"
+          >
+            <h3 className="text-sm font-extrabold text-finova-text">Broadcast Investor Awareness Alert</h3>
+            <input required placeholder="Alert Title" value={broadcast.title} onChange={(e) => setBroadcast((b) => ({ ...b, title: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <textarea required rows={3} placeholder="Alert Message..." value={broadcast.message} onChange={(e) => setBroadcast((b) => ({ ...b, message: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-primary text-white font-bold">Send Broadcast Notification</button>
+          </form>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await adminV2Api.createResource(newResource);
+              setNewResource({ category: 'SEBI_FRAUD', title: '', summary: '', officialSource: 'SEBI', officialUrl: 'https://www.sebi.gov.in' });
+              setAdminNotice('Regulatory resource added.');
+              await fetchAdminData();
+            }}
+            className="bg-white rounded-2xl border border-finova-border p-5 space-y-3"
+          >
+            <h3 className="text-sm font-extrabold text-finova-text">Manage Educational / Regulatory Resources ({resources.length})</h3>
+            <input required placeholder="Resource Title" value={newResource.title} onChange={(e) => setNewResource((r) => ({ ...r, title: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <input required placeholder="Official Source URL (https://...)" value={newResource.officialUrl} onChange={(e) => setNewResource((r) => ({ ...r, officialUrl: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <textarea required rows={2} placeholder="Summary" value={newResource.summary} onChange={(e) => setNewResource((r) => ({ ...r, summary: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-sage-600 text-white font-bold">Publish Resource</button>
+          </form>
         </div>
       )}
 

@@ -116,8 +116,21 @@ api.interceptors.response.use(
       const url = originalRequest.url;
       const method = (originalRequest.method || 'get').toLowerCase();
 
-      // Never mock authentication endpoints - real credentials and real OTP challenges are required
-      if (url.includes('/auth/') || url.includes('/integrations/google/connect') || url.includes('/integrations/google/config') || url.includes('/integrations/google/callback')) {
+      // Never mock authentication, OAuth, or FINOVA 2.0 real protection/learning/trading/admin APIs
+      if (
+        url.includes('/auth/') ||
+        url.includes('/integrations/google/connect') ||
+        url.includes('/integrations/google/config') ||
+        url.includes('/integrations/google/callback') ||
+        url.includes('/protection/') ||
+        url.includes('/documents') ||
+        url.includes('/user-reports') ||
+        url.includes('/education/') ||
+        url.includes('/trading/') ||
+        url.includes('/intelligence/') ||
+        url.includes('/preferences') ||
+        url.includes('/admin/v2')
+      ) {
         return Promise.reject(error);
       }
 
@@ -453,6 +466,158 @@ export const googleApi = {
     api.post<AuthResponse>('/auth/otp/verify', data),
   resendOtp: (data: { challengeId: string }) =>
     api.post<GoogleAuthChallengeResponse>('/auth/otp/resend', data),
+};
+
+// --- FINOVA 2.0 APIs ---
+export const documentsApi = {
+  upload: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return api.post('/documents/upload', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 30000,
+    });
+  },
+  list: () => api.get('/documents'),
+  download: (id: number) => api.get(`/documents/${id}/download`, { responseType: 'blob' }),
+  delete: (id: number) => api.delete(`/documents/${id}`),
+};
+
+export const protectionApi = {
+  analyzeScamFile: (data: { text?: string; documentId?: number; file?: File }) => {
+    const fd = new FormData();
+    if (data.text) fd.append('text', data.text);
+    if (data.documentId) fd.append('documentId', String(data.documentId));
+    if (data.file) fd.append('file', data.file);
+    return api.post('/protection/scam-detector/analyze', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 30000,
+    });
+  },
+  analyzeScamText: (text: string) => api.post('/protection/scam-detector/analyze-text', { text }, { timeout: 25000 }),
+  getScamHistory: () => api.get('/protection/scam-detector/history'),
+
+  checkMisinformation: (text: string) => api.post('/protection/misinformation/check', { text }, { timeout: 25000 }),
+  flagMisinformation: (id: number, feedbackNote: string) =>
+    api.post(`/protection/misinformation/${id}/flag`, { feedbackNote }),
+  getMisinformationHistory: () => api.get('/protection/misinformation/history'),
+
+  analyzeFinfluencer: (data: { sourceUrl?: string; influencerHandle?: string; copiedContent: string }) =>
+    api.post('/protection/finfluencer/analyze', data, { timeout: 25000 }),
+  getFinfluencerHistory: () => api.get('/protection/finfluencer/history'),
+
+  searchRiskInstruments: (query?: string, assetType?: string) => {
+    const p = new URLSearchParams();
+    if (query) p.append('query', query);
+    if (assetType) p.append('assetType', assetType);
+    return api.get(`/protection/risk-analyzer/instruments?${p.toString()}`);
+  },
+  analyzeRisk: (symbol: string) => api.post('/protection/risk-analyzer/analyze', { symbol }, { timeout: 25000 }),
+  getRiskHistory: () => api.get('/protection/risk-analyzer/history'),
+  getAudits: () => api.get('/protection/audits'),
+};
+
+export const userReportsApi = {
+  submit: (data: {
+    reportCategory: string;
+    referenceType?: string;
+    referenceId?: number;
+    documentId?: number;
+    title: string;
+    description: string;
+    suspectedEntity?: string;
+    suspectedContactOrUrl?: string;
+  }) => api.post('/user-reports', data),
+  list: () => api.get('/user-reports'),
+};
+
+export const educationApi = {
+  askAssistant: (data: { message: string; difficultyLevel: string; language: string }) =>
+    api.post('/education/assistant/chat', data, { timeout: 25000 }),
+  getAssistantHistory: () => api.get('/education/assistant/history'),
+  clearAssistantHistory: () => api.delete('/education/assistant/history'),
+
+  getModules: () => api.get('/education/hub/modules'),
+  updateProgress: (moduleId: number, progressPct: number, completed: boolean) =>
+    api.post(`/education/hub/modules/${moduleId}/progress`, { progressPct, completed }),
+  downloadCertificate: (moduleId: number) =>
+    api.get(`/education/hub/modules/${moduleId}/certificate`, { responseType: 'blob' }),
+
+  getQuizzes: (assessmentsOnly = false) =>
+    api.get(`/education/quizzes?assessmentsOnly=${assessmentsOnly}`),
+  submitQuiz: (quizId: number, selections: Record<string, number>, timedMode: boolean, durationSeconds: number) =>
+    api.post(`/education/quizzes/${quizId}/submit`, { selections, timedMode, durationSeconds }),
+  getAttemptHistory: () => api.get('/education/quizzes/history'),
+
+  getAwareness: (category?: string, language?: string) => {
+    const p = new URLSearchParams();
+    if (category) p.append('category', category);
+    if (language) p.append('language', language);
+    return api.get(`/education/awareness?${p.toString()}`);
+  },
+};
+
+export const tradingApi = {
+  searchInstruments: (query?: string, assetType?: string) => {
+    const p = new URLSearchParams();
+    if (query) p.append('query', query);
+    if (assetType) p.append('assetType', assetType);
+    return api.get(`/trading/instruments?${p.toString()}`);
+  },
+  getPortfolio: () => api.get('/trading/portfolio'),
+  placeOrder: (data: { symbol: string; orderType: 'BUY' | 'SELL'; quantity: number }) =>
+    api.post('/trading/orders', data),
+  resetPortfolio: () => api.post('/trading/reset'),
+  addWatchlist: (symbol: string) => api.post('/trading/watchlist', { symbol }),
+  removeWatchlist: (symbol: string) => api.delete(`/trading/watchlist/${encodeURIComponent(symbol)}`),
+  getLeaderboard: () => api.get('/trading/leaderboard'),
+};
+
+export const intelligenceApi = {
+  getHealthScore: (recalculate = false) => api.get(`/intelligence/health-score?recalculate=${recalculate}`),
+  recalculateHealthScore: () => api.post('/intelligence/health-score/recalculate'),
+  getGoalPlan: () => api.get('/intelligence/goals/plan'),
+  triggerGoalReminders: () => api.post('/intelligence/goals/reminders'),
+  generateReport: (period = 'MONTHLY') => api.post(`/intelligence/reports/generate?period=${period}`, {}, { timeout: 25000 }),
+  listReports: () => api.get('/intelligence/reports'),
+  downloadReportPdf: (reportId: number) =>
+    api.get(`/intelligence/reports/${reportId}/pdf`, { responseType: 'blob' }),
+};
+
+export const preferencesApi = {
+  get: () => api.get('/preferences'),
+  update: (data: {
+    language: string;
+    aiLearningLevel: string;
+    inAppAlerts: boolean;
+    emailAlerts: boolean;
+    fraudAlerts: boolean;
+    goalReminders: boolean;
+    learningReminders: boolean;
+  }) => api.put('/preferences', data),
+};
+
+export const alertsApi = {
+  evaluate: () => api.post('/notifications/evaluate-alerts'),
+};
+
+export const adminV2Api = {
+  getAnalytics: () => api.get('/admin/v2/analytics'),
+  listModules: () => api.get('/admin/v2/modules'),
+  createModule: (data: any) => api.post('/admin/v2/modules', data),
+  deleteModule: (id: number) => api.delete(`/admin/v2/modules/${id}`),
+  listQuizzes: () => api.get('/admin/v2/quizzes'),
+  createQuiz: (data: any) => api.post('/admin/v2/quizzes', data),
+  deleteQuiz: (id: number) => api.delete(`/admin/v2/quizzes/${id}`),
+  listReports: () => api.get('/admin/v2/reports'),
+  updateReportStatus: (id: number, status: string, adminNotes?: string) =>
+    api.patch(`/admin/v2/reports/${id}`, { status, adminNotes }),
+  listAiFeedback: () => api.get('/admin/v2/ai-feedback'),
+  listResources: () => api.get('/admin/v2/resources'),
+  createResource: (data: any) => api.post('/admin/v2/resources', data),
+  deleteResource: (id: number) => api.delete(`/admin/v2/resources/${id}`),
+  broadcastNotification: (data: { title: string; message: string; type?: string; actionUrl?: string }) =>
+    api.post('/admin/v2/notifications/broadcast', data),
 };
 
 export default api;

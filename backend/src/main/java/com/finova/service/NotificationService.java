@@ -12,4 +12,5 @@ public interface NotificationService {
     void markAsRead(Long userId, Long notificationId);
     void markAllAsRead(Long userId);
     void createNotification(Long userId, String title, String message, NotificationType type, String actionUrl);
+    List<String> evaluateAndSendUserAlerts(Long userId);
 }

@@ -156,6 +156,27 @@ public class EmailServiceImpl implements EmailService {
         log.info("Successfully dispatched password reset email to {}", maskEmail(cleanRecipientEmail));
     }
 
+    @Override
+    public void sendAlertEmail(String toEmail, String fullName, String subject, String bodyText) {
+        if (!isEmailConfigured() || toEmail == null || toEmail.isBlank()) {
+            return;
+        }
+        try {
+            String cleanRecipientEmail = normalizeAndValidateRecipient(toEmail);
+            String recipientName = (fullName != null && !fullName.isBlank()) ? fullName.trim() : "Investor";
+            String plainText = "Hello " + recipientName + ",\n\n"
+                    + bodyText + "\n\n"
+                    + "Manage alert settings anytime inside FINOVA 2.0.\n\n"
+                    + "Regards,\nFINOVA Team";
+            String htmlBody = "<p>Hello " + escapeHtml(recipientName) + ",</p>"
+                    + "<p>" + escapeHtml(bodyText).replace("\n", "<br/>") + "</p>"
+                    + "<p style=\"color:#858392;font-size:12px;\">Manage your alert preferences anytime in FINOVA Settings.</p>";
+            deliverEmail(cleanRecipientEmail, subject, plainText, htmlBody);
+        } catch (Exception ex) {
+            log.warn("Optional alert email skipped for {}: {}", maskEmail(toEmail), ex.getMessage());
+        }
+    }
+
     private void deliverEmail(String toEmail, String subject, String plainText, String htmlBody) {
         if (isResendConfigured()) {
             sendViaResend(toEmail, subject, plainText, htmlBody);
