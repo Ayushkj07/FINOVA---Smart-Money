@@ -42,6 +42,9 @@ public class Debt {
     @Column(name = "interest_rate", precision = 5, scale = 2)
     private BigDecimal interestRate = BigDecimal.ZERO;
 
+    @Column(name = "emi_amount", precision = 12, scale = 2)
+    private BigDecimal emiAmount;
+
     @Column(name = "due_date")
     private LocalDate dueDate;
 
@@ -99,6 +102,14 @@ public class Debt {
 
     public DebtType getType() {
         return this.type;
+    }
+
+    public BigDecimal getEmiAmount() {
+        return this.emiAmount;
+    }
+
+    public void setEmiAmount(BigDecimal emiAmount) {
+        this.emiAmount = emiAmount;
     }
 
     public void setType(DebtType type) {
@@ -206,6 +217,7 @@ public class Debt {
         private BigDecimal initialAmount;
         private BigDecimal outstandingBalance;
         private BigDecimal interestRate;
+        private BigDecimal emiAmount;
         private LocalDate dueDate;
         private String description;
         private DebtStatus status;
@@ -255,6 +267,11 @@ public class Debt {
             return this;
         }
 
+        public DebtBuilder emiAmount(BigDecimal emiAmount) {
+            this.emiAmount = emiAmount;
+            return this;
+        }
+
         public DebtBuilder dueDate(LocalDate dueDate) {
             this.dueDate = dueDate;
             return this;
@@ -295,6 +312,7 @@ public class Debt {
             instance.setInitialAmount(this.initialAmount);
             instance.setOutstandingBalance(this.outstandingBalance);
             instance.setInterestRate(this.interestRate);
+            instance.setEmiAmount(this.emiAmount);
             instance.setDueDate(this.dueDate);
             instance.setDescription(this.description);
             instance.setStatus(this.status);

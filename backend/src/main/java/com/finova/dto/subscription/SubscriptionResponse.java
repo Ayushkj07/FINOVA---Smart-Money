@@ -12,6 +12,7 @@ public class SubscriptionResponse {
     private BigDecimal amount;
     private BillingCycle billingCycle;
     private String category;
+    private LocalDate startDate;
     private LocalDate nextRenewalDate;
     private Boolean isActive;
     private Integer reminderDaysBefore;
@@ -74,6 +75,14 @@ public class SubscriptionResponse {
         this.category = category;
     }
 
+    public LocalDate getStartDate() {
+        return this.startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
     public LocalDate getNextRenewalDate() {
         return this.nextRenewalDate;
     }
@@ -128,6 +137,7 @@ public class SubscriptionResponse {
         private BigDecimal amount;
         private BillingCycle billingCycle;
         private String category;
+        private LocalDate startDate;
         private LocalDate nextRenewalDate;
         private Boolean isActive;
         private Integer reminderDaysBefore;
@@ -158,6 +168,11 @@ public class SubscriptionResponse {
 
         public SubscriptionResponseBuilder category(String category) {
             this.category = category;
+            return this;
+        }
+
+        public SubscriptionResponseBuilder startDate(LocalDate startDate) {
+            this.startDate = startDate;
             return this;
         }
 
@@ -193,6 +208,7 @@ public class SubscriptionResponse {
             instance.setAmount(this.amount);
             instance.setBillingCycle(this.billingCycle);
             instance.setCategory(this.category);
+            instance.setStartDate(this.startDate);
             instance.setNextRenewalDate(this.nextRenewalDate);
             instance.setIsActive(this.isActive);
             instance.setReminderDaysBefore(this.reminderDaysBefore);

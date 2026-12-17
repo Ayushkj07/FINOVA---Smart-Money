@@ -1,5 +1,6 @@
 package com.finova.dto.expense;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.PaymentMethod;
 import com.finova.entity.enums.RecurrencePeriod;
 import jakarta.validation.constraints.NotBlank;
@@ -19,11 +20,13 @@ public class ExpenseRequest {
     @Positive(message = "Amount must be greater than zero")
     private BigDecimal amount;
 
+    @JsonAlias("category")
     @NotBlank(message = "Category name is required")
     private String categoryName;
 
     private Long categoryId;
 
+    @JsonAlias("expenseDate")
     @NotNull(message = "Date is required")
     private LocalDate date;
 

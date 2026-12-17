@@ -1,5 +1,6 @@
 package com.finova.dto.savings;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -10,6 +11,7 @@ public class SavingsGoalRequest {
 
 
 
+    @JsonAlias("goalName")
     @NotBlank(message = "Goal name is required")
     private String name;
 

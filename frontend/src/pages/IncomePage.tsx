@@ -12,7 +12,7 @@ import {
   Repeat,
   Wallet
 } from 'lucide-react';
-import { incomeApi } from '../services/api';
+import { incomeApi, getApiErrorMessage } from '../services/api';
 import { Income, PaymentMethod } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -39,6 +39,9 @@ export const IncomePage: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIncome, setEditingIncome] = useState<Income | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
     amount: '',
@@ -53,9 +56,10 @@ export const IncomePage: React.FC = () => {
     setLoading(true);
     try {
       const res = await incomeApi.getAll();
-      setIncomes(res.data);
+      setIncomes(Array.isArray(res.data) ? res.data : []);
+      setErrorMsg(null);
     } catch (err) {
-      console.error('Failed to fetch incomes', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to fetch income records.'));
     } finally {
       setLoading(false);
     }
@@ -97,22 +101,27 @@ export const IncomePage: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     if (!window.confirm('Are you sure you want to delete this income entry?')) return;
+    setErrorMsg(null);
     try {
       await incomeApi.delete(id);
       setIncomes((prev) => prev.filter((i) => i.id !== id));
+      setSuccessMsg('Income entry deleted from database.');
     } catch (err) {
-      console.error('Failed to delete income', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete income record.'));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
-        title: formData.title,
+        title: formData.title.trim(),
         amount: parseFloat(formData.amount),
-        categoryName: formData.categoryName,
-        incomeDate: formData.incomeDate,
+        category: formData.categoryName,
+        date: formData.incomeDate,
         paymentMethod: formData.paymentMethod,
         description: formData.description,
         isRecurring: formData.isRecurring,
@@ -121,13 +130,17 @@ export const IncomePage: React.FC = () => {
       if (editingIncome) {
         const res = await incomeApi.update(editingIncome.id, payload);
         setIncomes((prev) => prev.map((item) => (item.id === editingIncome.id ? res.data : item)));
+        setSuccessMsg('Income entry updated in database.');
       } else {
         const res = await incomeApi.create(payload);
         setIncomes((prev) => [res.data, ...prev]);
+        setSuccessMsg('Income entry saved to database.');
       }
       setIsModalOpen(false);
     } catch (err) {
-      console.error('Failed to save income', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save income entry.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -142,11 +155,25 @@ export const IncomePage: React.FC = () => {
     return matchesSearch && matchesCategory;
   });
 
+  const currentYm = new Date().toISOString().slice(0, 7);
+  const monthlyInflow = incomes
+    .filter((i) => (i.date || i.incomeDate || '').startsWith(currentYm))
+    .reduce((acc, curr) => acc + Number(curr.amount), 0);
   const totalInflow = incomes.reduce((acc, curr) => acc + Number(curr.amount), 0);
   const recurringInflow = incomes.filter((i) => i.isRecurring).reduce((acc, curr) => acc + Number(curr.amount), 0);
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & METRIC SUMMARY */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -183,10 +210,10 @@ export const IncomePage: React.FC = () => {
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-finova-border shadow-xs">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-finova-muted">Active Inflow Entries</span>
-          <p className="text-2xl font-black text-primary mt-1">{incomes.length}</p>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-finova-muted">This Month / Entries</span>
+          <p className="text-2xl font-black text-primary mt-1">{formatCurrency(monthlyInflow)}</p>
           <span className="text-[11px] text-finova-muted mt-1.5 flex items-center gap-1">
-            <Wallet className="w-3.5 h-3.5" /> Total transactions logged
+            <Wallet className="w-3.5 h-3.5" /> Across {incomes.length} recorded entries
           </span>
         </div>
       </div>
@@ -322,6 +349,11 @@ export const IncomePage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Income Title / Source
@@ -439,9 +471,10 @@ export const IncomePage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  {editingIncome ? 'Update Inflow' : 'Save Inflow'}
+                  {submitting ? 'Saving...' : editingIncome ? 'Update Inflow' : 'Save Inflow'}
                 </button>
               </div>
             </form>

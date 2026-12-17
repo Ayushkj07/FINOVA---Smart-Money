@@ -13,7 +13,7 @@ import {
   TrendingDown,
   Calendar
 } from 'lucide-react';
-import { debtApi } from '../services/api';
+import { debtApi, getApiErrorMessage } from '../services/api';
 import { Debt, DebtType } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -26,6 +26,9 @@ export const DebtPage: React.FC = () => {
   // Add / Edit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     personName: '',
     debtType: 'BORROWED' as DebtType,
@@ -33,6 +36,7 @@ export const DebtPage: React.FC = () => {
     dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     description: '',
     interestRate: '0',
+    emiAmount: '',
   });
 
   // Repayment Modal
@@ -45,9 +49,10 @@ export const DebtPage: React.FC = () => {
     setLoading(true);
     try {
       const res = await debtApi.getAll();
-      setDebts(res.data);
+      setDebts(Array.isArray(res.data) ? res.data : []);
+      setErrorMsg(null);
     } catch (err) {
-      console.error('Failed to load debts', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to load debt records.'));
     } finally {
       setLoading(false);
     }
@@ -61,6 +66,7 @@ export const DebtPage: React.FC = () => {
 
   const handleOpenAddModal = (type: DebtType = 'BORROWED') => {
     setEditingDebt(null);
+    setErrorMsg(null);
     setFormData({
       personName: '',
       debtType: type,
@@ -68,6 +74,22 @@ export const DebtPage: React.FC = () => {
       dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       description: '',
       interestRate: '0',
+      emiAmount: '',
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (debt: Debt) => {
+    setEditingDebt(debt);
+    setErrorMsg(null);
+    setFormData({
+      personName: debt.counterpartyName || debt.personName || '',
+      debtType: (debt.type || debt.debtType || 'BORROWED') as DebtType,
+      initialAmount: String(debt.initialAmount || ''),
+      dueDate: debt.dueDate || new Date().toISOString().split('T')[0],
+      description: debt.description || '',
+      interestRate: String(debt.interestRate ?? 0),
+      emiAmount: debt.emiAmount != null ? String(debt.emiAmount) : '',
     });
     setIsModalOpen(true);
   };
@@ -82,52 +104,67 @@ export const DebtPage: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     if (!window.confirm('Delete this loan record?')) return;
+    setErrorMsg(null);
     try {
       await debtApi.delete(id);
       setDebts((prev) => prev.filter((d) => d.id !== id));
+      setSuccessMsg('Debt record deleted from database.');
     } catch (err) {
-      console.error('Failed to delete debt', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete debt record.'));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
-        personName: formData.personName,
-        debtType: formData.debtType,
+        counterpartyName: formData.personName.trim(),
+        type: formData.debtType,
         initialAmount: parseFloat(formData.initialAmount),
         dueDate: formData.dueDate,
         description: formData.description,
         interestRate: parseFloat(formData.interestRate || '0'),
+        emiAmount: formData.emiAmount ? parseFloat(formData.emiAmount) : null,
       };
 
       if (editingDebt) {
         const res = await debtApi.update(editingDebt.id, payload);
         setDebts((prev) => prev.map((d) => (d.id === editingDebt.id ? res.data : d)));
+        setSuccessMsg('Loan/debt record updated in database.');
       } else {
         const res = await debtApi.create(payload);
         setDebts((prev) => [res.data, ...prev]);
+        setSuccessMsg('Loan/debt record saved in database.');
       }
       setIsModalOpen(false);
     } catch (err) {
-      console.error('Failed to save debt', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save loan/debt record.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleAddRepayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeDebt) return;
+    if (!activeDebt || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const res = await debtApi.addRepayment(activeDebt.id, {
         amount: parseFloat(repayAmount),
-        note: repayNote,
-        repaymentDate: new Date().toISOString().split('T')[0],
+        notes: repayNote,
+        paymentDate: new Date().toISOString().split('T')[0],
       });
       setDebts((prev) => prev.map((d) => (d.id === activeDebt.id ? res.data : d)));
+      setSuccessMsg('Repayment recorded and balance updated.');
       setIsRepayOpen(false);
     } catch (err) {
-      console.error('Failed to record repayment', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to record repayment.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -149,6 +186,16 @@ export const DebtPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && !isRepayOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & ACTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -276,9 +323,22 @@ export const DebtPage: React.FC = () => {
                       </span>
                       <span className="text-xs text-finova-muted">of {formatCurrency(d.initialAmount)}</span>
                     </div>
-                    <div className="text-[11px] text-finova-muted pt-1 flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5" /> Due: {formatDate(d.dueDate)}
+                    <div className="text-[11px] text-finova-muted pt-1 flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Due: {formatDate(d.dueDate)}</span>
+                      {Number(d.interestRate || 0) > 0 && <span>• {d.interestRate}% APR</span>}
+                      {d.emiAmount != null && Number(d.emiAmount) > 0 && <span>• EMI: {formatCurrency(d.emiAmount)}</span>}
                     </div>
+                    {d.repayments && d.repayments.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-finova-border space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-finova-muted">Payment History ({d.repayments.length})</span>
+                        {d.repayments.slice(0, 3).map((r) => (
+                          <div key={r.id} className="flex items-center justify-between text-[11px]">
+                            <span className="truncate pr-2 text-finova-muted">{formatDate(r.paymentDate)}{r.notes ? ` • ${r.notes}` : ''}</span>
+                            <span className="font-bold text-sage-700">{formatCurrency(r.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -289,6 +349,12 @@ export const DebtPage: React.FC = () => {
                     className="flex-1 py-2 px-3 rounded-xl bg-lavender-50 hover:bg-lavender-100 text-primary-dark border border-lavender-200 text-xs font-bold transition-colors disabled:opacity-50"
                   >
                     Record Repayment
+                  </button>
+                  <button
+                    onClick={() => handleOpenEditModal(d)}
+                    className="p-2 rounded-xl hover:bg-secondary-bg text-finova-muted hover:text-finova-text"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => handleDelete(d.id)}
@@ -317,6 +383,11 @@ export const DebtPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   {formData.debtType === 'BORROWED' ? "Lender's Name (Who gave you money?)" : "Borrower's Name (Who owes you?)"}
@@ -361,6 +432,36 @@ export const DebtPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
+                    Interest Rate (% APR)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={formData.interestRate}
+                    onChange={(e) => setFormData({ ...formData, interestRate: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
+                    EMI Amount (₹ Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="e.g. 500"
+                    value={formData.emiAmount}
+                    onChange={(e) => setFormData({ ...formData, emiAmount: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Reason / Description
@@ -384,9 +485,10 @@ export const DebtPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  Save Loan Record
+                  {submitting ? 'Saving...' : editingDebt ? 'Update Loan Record' : 'Save Loan Record'}
                 </button>
               </div>
             </form>
@@ -409,6 +511,11 @@ export const DebtPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddRepayment} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Repayment Amount (₹)
@@ -450,9 +557,10 @@ export const DebtPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  Confirm Settlement
+                  {submitting ? 'Saving...' : 'Confirm Settlement'}
                 </button>
               </div>
             </form>

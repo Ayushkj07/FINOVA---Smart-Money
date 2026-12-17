@@ -55,6 +55,7 @@ public class DebtResponse {
     private BigDecimal outstandingBalance;
     private BigDecimal totalPaid;
     private BigDecimal interestRate;
+    private BigDecimal emiAmount;
     private LocalDate dueDate;
     private String description;
     private DebtStatus status;
@@ -92,6 +93,8 @@ public class DebtResponse {
     public void setTotalPaid(BigDecimal totalPaid) { this.totalPaid = totalPaid; }
     public BigDecimal getInterestRate() { return interestRate; }
     public void setInterestRate(BigDecimal interestRate) { this.interestRate = interestRate; }
+    public BigDecimal getEmiAmount() { return emiAmount; }
+    public void setEmiAmount(BigDecimal emiAmount) { this.emiAmount = emiAmount; }
     public LocalDate getDueDate() { return dueDate; }
     public void setDueDate(LocalDate dueDate) { this.dueDate = dueDate; }
     public String getDescription() { return description; }
@@ -111,6 +114,7 @@ public class DebtResponse {
         private BigDecimal outstandingBalance;
         private BigDecimal totalPaid;
         private BigDecimal interestRate;
+        private BigDecimal emiAmount;
         private LocalDate dueDate;
         private String description;
         private DebtStatus status;
@@ -124,10 +128,15 @@ public class DebtResponse {
         public DebtResponseBuilder outstandingBalance(BigDecimal outstandingBalance) { this.outstandingBalance = outstandingBalance; return this; }
         public DebtResponseBuilder totalPaid(BigDecimal totalPaid) { this.totalPaid = totalPaid; return this; }
         public DebtResponseBuilder interestRate(BigDecimal interestRate) { this.interestRate = interestRate; return this; }
+        public DebtResponseBuilder emiAmount(BigDecimal emiAmount) { this.emiAmount = emiAmount; return this; }
         public DebtResponseBuilder dueDate(LocalDate dueDate) { this.dueDate = dueDate; return this; }
         public DebtResponseBuilder description(String description) { this.description = description; return this; }
         public DebtResponseBuilder status(DebtStatus status) { this.status = status; return this; }
         public DebtResponseBuilder repayments(List<RepaymentDto> repayments) { this.repayments = repayments; return this; }
-        public DebtResponse build() { return new DebtResponse(id, type, counterpartyName, counterpartyContact, initialAmount, outstandingBalance, totalPaid, interestRate, dueDate, description, status, repayments); }
+        public DebtResponse build() {
+            DebtResponse r = new DebtResponse(id, type, counterpartyName, counterpartyContact, initialAmount, outstandingBalance, totalPaid, interestRate, dueDate, description, status, repayments);
+            r.setEmiAmount(emiAmount);
+            return r;
+        }
     }
 }

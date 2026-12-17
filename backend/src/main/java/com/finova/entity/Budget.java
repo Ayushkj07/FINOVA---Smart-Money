@@ -31,6 +31,9 @@ public class Budget {
     @Column(name = "budget_year", nullable = false)
     private Integer year;
 
+    @Column(name = "period_type", length = 20)
+    private String periodType = "MONTHLY";
+
     @Column(name = "total_budget_limit", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalBudgetLimit;
 
@@ -102,6 +105,14 @@ public class Budget {
         return this.totalBudgetLimit;
     }
 
+    public String getPeriodType() {
+        return this.periodType;
+    }
+
+    public void setPeriodType(String periodType) {
+        this.periodType = periodType;
+    }
+
     public void setTotalBudgetLimit(BigDecimal totalBudgetLimit) {
         this.totalBudgetLimit = totalBudgetLimit;
     }
@@ -140,6 +151,7 @@ public class Budget {
         private String name;
         private Integer month;
         private Integer year;
+        private String periodType = "MONTHLY";
         private BigDecimal totalBudgetLimit;
         private List<BudgetCategory> categories;
         private Instant createdAt;
@@ -172,6 +184,11 @@ public class Budget {
             return this;
         }
 
+        public BudgetBuilder periodType(String periodType) {
+            this.periodType = periodType;
+            return this;
+        }
+
         public BudgetBuilder totalBudgetLimit(BigDecimal totalBudgetLimit) {
             this.totalBudgetLimit = totalBudgetLimit;
             return this;
@@ -199,6 +216,7 @@ public class Budget {
             instance.setName(this.name);
             instance.setMonth(this.month);
             instance.setYear(this.year);
+            instance.setPeriodType(this.periodType != null ? this.periodType : "MONTHLY");
             instance.setTotalBudgetLimit(this.totalBudgetLimit);
             instance.setCategories(this.categories);
             instance.setCreatedAt(this.createdAt);

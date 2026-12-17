@@ -54,6 +54,15 @@ public class AdvancedFeaturesController {
         return ResponseEntity.ok(advancedFeatureService.settleSplit(userPrincipal.getId(), splitId));
     }
 
+    @DeleteMapping("/splits/{splitId}")
+    @Operation(summary = "Delete an expense split")
+    public ResponseEntity<Void> deleteSplit(
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            @PathVariable Long splitId) {
+        advancedFeatureService.deleteSplit(userPrincipal.getId(), splitId);
+        return ResponseEntity.noContent().build();
+    }
+
     // --- FINANCIAL JOURNAL ---
     @GetMapping("/journal")
     @Operation(summary = "Get student financial journal entries")
@@ -67,6 +76,15 @@ public class AdvancedFeaturesController {
             @AuthenticationPrincipal UserPrincipal userPrincipal,
             @Valid @RequestBody FinancialJournalRequest request) {
         return new ResponseEntity<>(advancedFeatureService.createJournalEntry(userPrincipal.getId(), request), HttpStatus.CREATED);
+    }
+
+    @PutMapping("/journal/{id}")
+    @Operation(summary = "Update a financial journal entry")
+    public ResponseEntity<FinancialJournalResponse> updateJournalEntry(
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            @PathVariable Long id,
+            @Valid @RequestBody FinancialJournalRequest request) {
+        return ResponseEntity.ok(advancedFeatureService.updateJournalEntry(userPrincipal.getId(), id, request));
     }
 
     @DeleteMapping("/journal/{id}")
@@ -83,6 +101,20 @@ public class AdvancedFeaturesController {
     @Operation(summary = "Get user's active savings sprint challenges")
     public ResponseEntity<List<ChallengeParticipantResponse>> getUserChallenges(@AuthenticationPrincipal UserPrincipal userPrincipal) {
         return ResponseEntity.ok(advancedFeatureService.getUserChallenges(userPrincipal.getId()));
+    }
+
+    @GetMapping("/challenges/available")
+    @Operation(summary = "List all available savings challenges to join")
+    public ResponseEntity<List<com.finova.entity.FinancialChallenge>> getAvailableChallenges() {
+        return ResponseEntity.ok(advancedFeatureService.getAvailableChallenges());
+    }
+
+    @PostMapping("/challenges")
+    @Operation(summary = "Create a custom savings challenge and enroll automatically")
+    public ResponseEntity<ChallengeParticipantResponse> createChallenge(
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            @Valid @RequestBody FinancialChallengeCreateRequest request) {
+        return new ResponseEntity<>(advancedFeatureService.createChallenge(userPrincipal.getId(), request), HttpStatus.CREATED);
     }
 
     @PostMapping("/challenges/{challengeId}/join")

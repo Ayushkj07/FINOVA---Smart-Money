@@ -215,8 +215,13 @@ export const DashboardPage: React.FC = () => {
           </p>
           <div className="flex items-center gap-1 mt-2 text-[11px] font-bold text-finova-danger">
             <TrendingDown className="w-3.5 h-3.5" />
-            <span>{summary?.expenseChangePercentage || 0}% vs limit</span>
+            <span>{summary?.expenseChangePercentage || 0}% vs last mo</span>
           </div>
+          {Number(summary?.monthlySubscriptionsSpend || 0) > 0 && (
+            <span className="text-[10px] text-finova-muted mt-1 block">
+              + {formatCurrency(summary?.monthlySubscriptionsSpend, summary?.currency)}/mo subscriptions
+            </span>
+          )}
         </div>
 
         {/* Card 4: Total Savings */}

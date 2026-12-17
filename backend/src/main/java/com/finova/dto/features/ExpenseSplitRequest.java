@@ -1,5 +1,6 @@
 package com.finova.dto.features;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.SplitType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -12,9 +13,11 @@ import java.util.List;
 public class ExpenseSplitRequest {
 
     public static class MemberSplitDto {
+        @JsonAlias("memberName")
         @NotBlank(message = "Member name is required")
         private String name;
         private String email;
+        @JsonAlias("allocatedAmount")
         private BigDecimal customAmount;
 
         public MemberSplitDto() {}

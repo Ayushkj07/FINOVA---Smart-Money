@@ -1,5 +1,6 @@
 package com.finova.dto.subscription;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.BillingCycle;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -22,11 +23,15 @@ public class SubscriptionRequest {
 
     private String category = "ENTERTAINMENT";
 
+    private LocalDate startDate;
+
+    @JsonAlias("nextBillingDate")
     @NotNull(message = "Next renewal date is required")
     private LocalDate nextRenewalDate;
 
     private Boolean isActive = true;
 
+    @JsonAlias("remindBeforeDays")
     private Integer reminderDaysBefore = 3;
 
     private String description;
@@ -75,6 +80,14 @@ public class SubscriptionRequest {
 
     public void setCategory(String category) {
         this.category = category;
+    }
+
+    public LocalDate getStartDate() {
+        return this.startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
     }
 
     public LocalDate getNextRenewalDate() {

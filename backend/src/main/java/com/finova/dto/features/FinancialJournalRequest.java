@@ -1,5 +1,6 @@
 package com.finova.dto.features;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.SentimentType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,6 +16,7 @@ public class FinancialJournalRequest {
     @NotNull(message = "Entry date is required")
     private LocalDate entryDate;
 
+    @JsonAlias("reflectionText")
     @NotBlank(message = "Notes cannot be empty")
     private String notes;
 

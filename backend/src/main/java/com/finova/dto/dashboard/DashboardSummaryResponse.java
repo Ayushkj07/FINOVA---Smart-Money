@@ -13,6 +13,7 @@ public class DashboardSummaryResponse {
     private BigDecimal remainingMonthlyBudget;
     private BigDecimal totalMonthlyBudgetLimit;
     private BigDecimal budgetUtilizationPercentage;
+    private BigDecimal monthlySubscriptionsSpend;
 
     // Period comparisons (percentage change from previous month)
     private Double incomeChangePercentage;
@@ -156,6 +157,14 @@ public class DashboardSummaryResponse {
         this.currency = currency;
     }
 
+    public BigDecimal getMonthlySubscriptionsSpend() {
+        return this.monthlySubscriptionsSpend;
+    }
+
+    public void setMonthlySubscriptionsSpend(BigDecimal monthlySubscriptionsSpend) {
+        this.monthlySubscriptionsSpend = monthlySubscriptionsSpend;
+    }
+
     public static DashboardSummaryResponseBuilder builder() {
         return new DashboardSummaryResponseBuilder();
     }
@@ -169,6 +178,7 @@ public class DashboardSummaryResponse {
         private BigDecimal remainingMonthlyBudget;
         private BigDecimal totalMonthlyBudgetLimit;
         private BigDecimal budgetUtilizationPercentage;
+        private BigDecimal monthlySubscriptionsSpend;
         private Double incomeChangePercentage;
         private Double expenseChangePercentage;
         private Double savingsChangePercentage;
@@ -218,6 +228,11 @@ public class DashboardSummaryResponse {
             return this;
         }
 
+        public DashboardSummaryResponseBuilder monthlySubscriptionsSpend(BigDecimal monthlySubscriptionsSpend) {
+            this.monthlySubscriptionsSpend = monthlySubscriptionsSpend;
+            return this;
+        }
+
         public DashboardSummaryResponseBuilder incomeChangePercentage(Double incomeChangePercentage) {
             this.incomeChangePercentage = incomeChangePercentage;
             return this;
@@ -258,6 +273,7 @@ public class DashboardSummaryResponse {
             instance.setRemainingMonthlyBudget(this.remainingMonthlyBudget);
             instance.setTotalMonthlyBudgetLimit(this.totalMonthlyBudgetLimit);
             instance.setBudgetUtilizationPercentage(this.budgetUtilizationPercentage);
+            instance.setMonthlySubscriptionsSpend(this.monthlySubscriptionsSpend);
             instance.setIncomeChangePercentage(this.incomeChangePercentage);
             instance.setExpenseChangePercentage(this.expenseChangePercentage);
             instance.setSavingsChangePercentage(this.savingsChangePercentage);

@@ -10,6 +10,7 @@ public class BudgetResponse {
     private String name;
     private Integer month;
     private Integer year;
+    private String periodType;
     private BigDecimal totalBudgetLimit;
     private BigDecimal totalSpentAmount;
     private BigDecimal totalRemainingAmount;
@@ -63,6 +64,14 @@ public class BudgetResponse {
 
     public void setYear(Integer year) {
         this.year = year;
+    }
+
+    public String getPeriodType() {
+        return this.periodType;
+    }
+
+    public void setPeriodType(String periodType) {
+        this.periodType = periodType;
     }
 
     public BigDecimal getTotalBudgetLimit() {
@@ -122,6 +131,7 @@ public class BudgetResponse {
         private String name;
         private Integer month;
         private Integer year;
+        private String periodType = "MONTHLY";
         private BigDecimal totalBudgetLimit;
         private BigDecimal totalSpentAmount;
         private BigDecimal totalRemainingAmount;
@@ -148,6 +158,11 @@ public class BudgetResponse {
 
         public BudgetResponseBuilder year(Integer year) {
             this.year = year;
+            return this;
+        }
+
+        public BudgetResponseBuilder periodType(String periodType) {
+            this.periodType = periodType;
             return this;
         }
 
@@ -187,6 +202,7 @@ public class BudgetResponse {
             instance.setName(this.name);
             instance.setMonth(this.month);
             instance.setYear(this.year);
+            instance.setPeriodType(this.periodType);
             instance.setTotalBudgetLimit(this.totalBudgetLimit);
             instance.setTotalSpentAmount(this.totalSpentAmount);
             instance.setTotalRemainingAmount(this.totalRemainingAmount);

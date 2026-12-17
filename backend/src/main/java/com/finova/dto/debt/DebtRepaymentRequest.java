@@ -1,5 +1,6 @@
 package com.finova.dto.debt;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -13,8 +14,10 @@ public class DebtRepaymentRequest {
     @Positive(message = "Repayment amount must be positive")
     private BigDecimal amount;
 
+    @JsonAlias("repaymentDate")
     private LocalDate paymentDate = LocalDate.now();
 
+    @JsonAlias("note")
     private String notes;
 
 

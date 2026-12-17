@@ -6,7 +6,9 @@ import com.finova.dto.dashboard.HealthScoreResponse;
 import com.finova.entity.Budget;
 import com.finova.entity.Expense;
 import com.finova.entity.Income;
+import com.finova.entity.Subscription;
 import com.finova.entity.User;
+import com.finova.entity.enums.BillingCycle;
 import com.finova.entity.enums.DebtType;
 import com.finova.repository.*;
 import com.finova.service.DashboardService;
@@ -29,6 +31,7 @@ public class DashboardServiceImpl implements DashboardService {
     private final BudgetRepository budgetRepository;
     private final SavingsGoalRepository savingsGoalRepository;
     private final DebtRepository debtRepository;
+    private final SubscriptionRepository subscriptionRepository;
     private final UserRepository userRepository;
 
     @Override
@@ -67,6 +70,19 @@ public class DashboardServiceImpl implements DashboardService {
         BigDecimal totalExpenseAllTime = expenseRepository.sumTotalAmountByUserId(userId);
         BigDecimal totalSavings = savingsGoalRepository.sumTotalSavingsByUserId(userId);
         BigDecimal outstandingDebt = debtRepository.sumTotalBorrowedDebtByUserId(userId);
+        BigDecimal monthlySubscriptionsSpend = subscriptionRepository.findByUserIdAndIsActiveTrueOrderByNextRenewalDateAsc(userId)
+                .stream()
+                .map(s -> {
+                    BigDecimal amt = s.getAmount() != null ? s.getAmount() : BigDecimal.ZERO;
+                    if (s.getBillingCycle() == BillingCycle.ANNUAL) {
+                        return amt.divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                    }
+                    if (s.getBillingCycle() == BillingCycle.WEEKLY) {
+                        return amt.multiply(BigDecimal.valueOf(4));
+                    }
+                    return amt;
+                })
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         BigDecimal currentFilteredIncome = incomeRepository.sumAmountByUserIdAndDateBetween(userId, filterStart, filterEnd);
         BigDecimal currentFilteredExpense = expenseRepository.sumAmountByUserIdAndDateBetween(userId, filterStart, filterEnd);
@@ -117,6 +133,7 @@ public class DashboardServiceImpl implements DashboardService {
                 .remainingMonthlyBudget(remainingBudget)
                 .totalMonthlyBudgetLimit(totalMonthlyBudgetLimit)
                 .budgetUtilizationPercentage(BigDecimal.valueOf(budgetUtilization).setScale(1, RoundingMode.HALF_UP))
+                .monthlySubscriptionsSpend(monthlySubscriptionsSpend)
                 .incomeChangePercentage(incomeChange)
                 .expenseChangePercentage(expenseChange)
                 .savingsChangePercentage(savingsChange)
@@ -321,12 +338,13 @@ public class DashboardServiceImpl implements DashboardService {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DashboardServiceImpl.class);
 
-    public DashboardServiceImpl(IncomeRepository incomeRepository, ExpenseRepository expenseRepository, BudgetRepository budgetRepository, SavingsGoalRepository savingsGoalRepository, DebtRepository debtRepository, UserRepository userRepository) {
+    public DashboardServiceImpl(IncomeRepository incomeRepository, ExpenseRepository expenseRepository, BudgetRepository budgetRepository, SavingsGoalRepository savingsGoalRepository, DebtRepository debtRepository, SubscriptionRepository subscriptionRepository, UserRepository userRepository) {
         this.incomeRepository = incomeRepository;
         this.expenseRepository = expenseRepository;
         this.budgetRepository = budgetRepository;
         this.savingsGoalRepository = savingsGoalRepository;
         this.debtRepository = debtRepository;
+        this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
     }
 

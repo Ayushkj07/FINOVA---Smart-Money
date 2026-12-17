@@ -15,7 +15,7 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { expenseApi } from '../services/api';
+import { expenseApi, getApiErrorMessage } from '../services/api';
 import { Expense, PaymentMethod } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -46,6 +46,10 @@ export const ExpensePage: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
     amount: '',
@@ -66,9 +70,10 @@ export const ExpensePage: React.FC = () => {
     setLoading(true);
     try {
       const res = await expenseApi.getAll();
-      setExpenses(res.data);
+      setExpenses(Array.isArray(res.data) ? res.data : []);
+      setErrorMsg(null);
     } catch (err) {
-      console.error('Failed to fetch expenses', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to fetch expense records.'));
     } finally {
       setLoading(false);
     }
@@ -112,22 +117,27 @@ export const ExpensePage: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     if (!window.confirm('Delete this expense?')) return;
+    setErrorMsg(null);
     try {
       await expenseApi.delete(id);
       setExpenses((prev) => prev.filter((e) => e.id !== id));
+      setSuccessMsg('Expense deleted from database.');
     } catch (err) {
-      console.error('Failed to delete expense', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete expense.'));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
-        title: formData.title,
+        title: formData.title.trim(),
         amount: parseFloat(formData.amount),
         categoryName: formData.categoryName,
-        expenseDate: formData.expenseDate,
+        date: formData.expenseDate,
         paymentMethod: formData.paymentMethod,
         description: formData.description,
         isRecurring: formData.isRecurring,
@@ -137,13 +147,17 @@ export const ExpensePage: React.FC = () => {
       if (editingExpense) {
         const res = await expenseApi.update(editingExpense.id, payload);
         setExpenses((prev) => prev.map((item) => (item.id === editingExpense.id ? res.data : item)));
+        setSuccessMsg('Expense updated in database.');
       } else {
         const res = await expenseApi.create(payload);
         setExpenses((prev) => [res.data, ...prev]);
+        setSuccessMsg('Expense saved to database.');
       }
       setIsModalOpen(false);
     } catch (err) {
-      console.error('Failed to save expense', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save expense.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -154,40 +168,24 @@ export const ExpensePage: React.FC = () => {
 
     setScanning(true);
     setScanResult(null);
+    setScanError(null);
 
     try {
       const res = await expenseApi.scanReceipt(file);
       setScanResult(res.data);
       // Pre-fill form
       setFormData({
-        title: res.data.merchant || res.data.title || 'Cafeteria Bill',
-        amount: String(res.data.amount || 250),
-        categoryName: res.data.category || 'Food',
+        title: res.data.merchantName || res.data.merchant || res.data.title || 'Receipt Expense',
+        amount: String(res.data.amount || ''),
+        categoryName: res.data.suggestedCategory || res.data.category || 'Food',
         expenseDate: res.data.date || new Date().toISOString().split('T')[0],
         paymentMethod: 'UPI',
-        description: `Receipt scanned: ${res.data.notes || 'Automated OCR extraction'}`,
+        description: `Receipt scanned: ${res.data.notes || 'FINOVA Smart Receipt Engine'}`,
         isRecurring: false,
         receiptUrl: res.data.receiptUrl || '',
       });
     } catch (err) {
-      // Fallback preview for demo if network or model offline
-      setScanResult({
-        merchant: 'Campus Bookstore & Cafe',
-        amount: 320.00,
-        category: 'Food',
-        date: new Date().toISOString().split('T')[0],
-        confidence: '95%',
-      });
-      setFormData({
-        title: 'Campus Bookstore & Cafe',
-        amount: '320.00',
-        categoryName: 'Food',
-        expenseDate: new Date().toISOString().split('T')[0],
-        paymentMethod: 'UPI',
-        description: 'Receipt scanned via FINOVA OCR',
-        isRecurring: false,
-        receiptUrl: '',
-      });
+      setScanError(getApiErrorMessage(err, 'Receipt scan failed. Please enter details manually.'));
     } finally {
       setScanning(false);
     }
@@ -214,6 +212,16 @@ export const ExpensePage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & METRIC SUMMARY */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -430,7 +438,13 @@ export const ExpensePage: React.FC = () => {
             {scanning && (
               <div className="p-4 rounded-xl bg-secondary-bg border border-finova-border flex items-center justify-center gap-3 text-xs text-primary font-bold">
                 <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                <span>Extracting merchant, date, and amount via Gemini OCR...</span>
+                <span>Extracting merchant, date, and amount...</span>
+              </div>
+            )}
+
+            {scanError && !scanning && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                {scanError}
               </div>
             )}
 
@@ -443,7 +457,7 @@ export const ExpensePage: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2 text-finova-text pt-1">
                   <div>
                     <span className="text-[10px] text-finova-muted uppercase font-bold block">Merchant</span>
-                    <span className="font-bold">{scanResult.merchant}</span>
+                    <span className="font-bold">{scanResult.merchantName || scanResult.merchant}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-finova-muted uppercase font-bold block">Detected Total</span>
@@ -480,6 +494,11 @@ export const ExpensePage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Expense Title / Merchant
@@ -520,6 +539,9 @@ export const ExpensePage: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, categoryName: e.target.value })}
                     className="w-full px-3 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text bg-white"
                   >
+                    {!EXPENSE_CATEGORIES.includes(formData.categoryName) && formData.categoryName && (
+                      <option value={formData.categoryName}>{formData.categoryName}</option>
+                    )}
                     {EXPENSE_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
@@ -597,9 +619,10 @@ export const ExpensePage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  {editingExpense ? 'Update Expense' : 'Save Expense'}
+                  {submitting ? 'Saving...' : editingExpense ? 'Update Expense' : 'Save Expense'}
                 </button>
               </div>
             </form>

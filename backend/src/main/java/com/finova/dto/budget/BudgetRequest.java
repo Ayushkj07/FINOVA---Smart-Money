@@ -12,7 +12,6 @@ public class BudgetRequest {
 
 
 
-    @NotBlank(message = "Budget name is required")
     private String name;
 
     @NotNull(message = "Month is required")
@@ -23,6 +22,8 @@ public class BudgetRequest {
     @NotNull(message = "Year is required")
     @Min(value = 2020, message = "Year must be valid")
     private Integer year;
+
+    private String periodType = "MONTHLY";
 
     @NotNull(message = "Total budget limit is required")
     @Positive(message = "Total budget limit must be positive")
@@ -63,6 +64,14 @@ public class BudgetRequest {
 
     public void setYear(Integer year) {
         this.year = year;
+    }
+
+    public String getPeriodType() {
+        return this.periodType;
+    }
+
+    public void setPeriodType(String periodType) {
+        this.periodType = periodType;
     }
 
     public BigDecimal getTotalBudgetLimit() {

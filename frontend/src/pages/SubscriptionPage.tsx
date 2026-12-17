@@ -12,7 +12,7 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { subscriptionApi } from '../services/api';
+import { subscriptionApi, getApiErrorMessage } from '../services/api';
 import { Subscription, BillingCycle } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -34,23 +34,30 @@ export const SubscriptionPage: React.FC = () => {
   // Add / Edit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSub, setEditingSub] = useState<Subscription | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CANCELLED'>('ALL');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     amount: '',
     billingCycle: 'MONTHLY' as BillingCycle,
     category: 'Entertainment',
+    startDate: new Date().toISOString().split('T')[0],
     nextBillingDate: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     isActive: true,
     remindBeforeDays: 3,
+    description: '',
   });
 
   const fetchSubscriptions = async () => {
     setLoading(true);
     try {
       const res = await subscriptionApi.getAll();
-      setSubscriptions(res.data);
+      setSubscriptions(Array.isArray(res.data) ? res.data : []);
+      setErrorMsg(null);
     } catch (err) {
-      console.error('Failed to load subscriptions', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to load subscriptions.'));
     } finally {
       setLoading(false);
     }
@@ -64,74 +71,93 @@ export const SubscriptionPage: React.FC = () => {
 
   const handleOpenAddModal = (preset?: any) => {
     setEditingSub(null);
+    setErrorMsg(null);
     setFormData({
       name: preset?.name || '',
       amount: preset ? String(preset.amount) : '',
       billingCycle: preset?.cycle || 'MONTHLY',
       category: preset?.category || 'Entertainment',
+      startDate: new Date().toISOString().split('T')[0],
       nextBillingDate: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       isActive: true,
       remindBeforeDays: 3,
+      description: '',
     });
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (sub: Subscription) => {
     setEditingSub(sub);
+    setErrorMsg(null);
     setFormData({
       name: sub.name,
       amount: String(sub.amount),
       billingCycle: sub.billingCycle,
       category: sub.category,
+      startDate: sub.startDate || new Date().toISOString().split('T')[0],
       nextBillingDate: sub.nextBillingDate || sub.nextRenewalDate || new Date().toISOString().split('T')[0],
       isActive: sub.isActive,
       remindBeforeDays: sub.remindBeforeDays ?? sub.reminderDaysBefore ?? 3,
+      description: sub.description || '',
     });
     setIsModalOpen(true);
   };
 
   const handleToggle = async (id: number) => {
+    setErrorMsg(null);
     try {
       const res = await subscriptionApi.toggle(id);
       setSubscriptions((prev) => prev.map((s) => (s.id === id ? res.data : s)));
+      setSuccessMsg('Subscription status updated in database.');
     } catch (err) {
-      console.error('Failed to toggle subscription', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to toggle subscription status.'));
     }
   };
 
   const handleDelete = async (id: number) => {
     if (!window.confirm('Delete this subscription?')) return;
+    setErrorMsg(null);
     try {
       await subscriptionApi.delete(id);
       setSubscriptions((prev) => prev.filter((s) => s.id !== id));
+      setSuccessMsg('Subscription deleted from database.');
     } catch (err) {
-      console.error('Failed to delete subscription', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete subscription.'));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
-        name: formData.name,
+        name: formData.name.trim(),
         amount: parseFloat(formData.amount),
         billingCycle: formData.billingCycle,
         category: formData.category,
-        nextBillingDate: formData.nextBillingDate,
+        startDate: formData.startDate || null,
+        nextRenewalDate: formData.nextBillingDate,
         isActive: formData.isActive,
-        remindBeforeDays: Number(formData.remindBeforeDays),
+        reminderDaysBefore: Number(formData.remindBeforeDays),
+        description: formData.description,
       };
 
       if (editingSub) {
         const res = await subscriptionApi.update(editingSub.id, payload);
         setSubscriptions((prev) => prev.map((s) => (s.id === editingSub.id ? res.data : s)));
+        setSuccessMsg('Subscription updated in database.');
       } else {
         const res = await subscriptionApi.create(payload);
         setSubscriptions((prev) => [res.data, ...prev]);
+        setSuccessMsg('Subscription saved to database.');
       }
       setIsModalOpen(false);
     } catch (err) {
-      console.error('Failed to save subscription', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save subscription.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -159,8 +185,24 @@ export const SubscriptionPage: React.FC = () => {
 
   const activeCount = subscriptions.filter((s) => s.isActive).length;
 
+  const filteredSubs = subscriptions.filter((s) => {
+    if (statusFilter === 'ACTIVE') return s.isActive;
+    if (statusFilter === 'CANCELLED') return !s.isActive;
+    return true;
+  });
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & ACTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -229,13 +271,30 @@ export const SubscriptionPage: React.FC = () => {
         </div>
       </div>
 
+      {/* STATUS FILTER + SUBSCRIPTIONS GRID */}
+      <div className="flex items-center gap-2">
+        {(['ALL', 'ACTIVE', 'CANCELLED'] as const).map((st) => (
+          <button
+            key={st}
+            onClick={() => setStatusFilter(st)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+              statusFilter === st
+                ? 'bg-lavender-100 text-primary-dark border-lavender-200'
+                : 'bg-white text-finova-muted border-finova-border hover:text-finova-text'
+            }`}
+          >
+            {st === 'ALL' ? `All (${subscriptions.length})` : st === 'ACTIVE' ? `Active (${activeCount})` : `Cancelled / Paused (${subscriptions.length - activeCount})`}
+          </button>
+        ))}
+      </div>
+
       {/* SUBSCRIPTIONS GRID */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {loading ? (
           <div className="col-span-full py-12 text-center text-finova-muted text-xs">
             Loading subscriptions...
           </div>
-        ) : subscriptions.length === 0 ? (
+        ) : filteredSubs.length === 0 ? (
           <div className="col-span-full p-12 rounded-2xl bg-white border border-finova-border text-center">
             <Repeat className="w-10 h-10 text-primary mx-auto mb-3 opacity-60" />
             <h3 className="text-base font-bold text-finova-text">No Subscriptions Tracked</h3>
@@ -244,7 +303,7 @@ export const SubscriptionPage: React.FC = () => {
             </p>
           </div>
         ) : (
-          subscriptions.map((s) => {
+          filteredSubs.map((s) => {
             const nextDate = s.nextBillingDate || s.nextRenewalDate || '';
             const daysLeft = getDaysUntil(nextDate);
             const isUrgent = daysLeft >= 0 && daysLeft <= 3 && s.isActive;
@@ -276,7 +335,7 @@ export const SubscriptionPage: React.FC = () => {
                           : 'bg-secondary-bg text-finova-muted border-finova-border'
                       }`}
                     >
-                      {s.isActive ? 'Active' : 'Paused'}
+                      {s.isActive ? 'Active' : 'Cancelled / Paused'}
                     </button>
                   </div>
 
@@ -291,6 +350,11 @@ export const SubscriptionPage: React.FC = () => {
                       <span className="text-finova-muted">Next billing:</span>
                       <span className="font-bold text-finova-text">{formatDate(s.nextBillingDate || s.nextRenewalDate)}</span>
                     </div>
+                    {s.startDate && (
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-finova-muted">
+                        <Calendar className="w-3 h-3" /> Started: {formatDate(s.startDate)}
+                      </div>
+                    )}
 
                     {s.isActive && (
                       <div className="mt-1.5">
@@ -346,6 +410,11 @@ export const SubscriptionPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Service / Provider Name
@@ -415,6 +484,33 @@ export const SubscriptionPage: React.FC = () => {
 
                 <div>
                   <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
+                    Reminder (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="30"
+                    value={formData.remindBeforeDays}
+                    onChange={(e) => setFormData({ ...formData, remindBeforeDays: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
+                    Start Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.startDate}
+                    onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                     Next Renewal Date
                   </label>
                   <input
@@ -427,6 +523,19 @@ export const SubscriptionPage: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
+                  Description / Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Student annual plan with auto-pay"
+                  value={formData.description}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-finova-border focus:outline-none focus:border-primary text-finova-text"
+                />
+              </div>
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-finova-border">
                 <button
                   type="button"
@@ -437,9 +546,10 @@ export const SubscriptionPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  Save Subscription
+                  {submitting ? 'Saving...' : editingSub ? 'Update Subscription' : 'Save Subscription'}
                 </button>
               </div>
             </form>

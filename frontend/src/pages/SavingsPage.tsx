@@ -12,7 +12,7 @@ import {
   Sparkles,
   ArrowRight
 } from 'lucide-react';
-import { savingsApi } from '../services/api';
+import { savingsApi, getApiErrorMessage } from '../services/api';
 import { SavingsGoal } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -24,6 +24,9 @@ export const SavingsPage: React.FC = () => {
   // Goal Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [goalForm, setGoalForm] = useState({
     goalName: '',
     targetAmount: '',
@@ -42,9 +45,10 @@ export const SavingsPage: React.FC = () => {
     setLoading(true);
     try {
       const res = await savingsApi.getAll();
-      setGoals(res.data);
+      setGoals(Array.isArray(res.data) ? res.data : []);
+      setErrorMsg(null);
     } catch (err) {
-      console.error('Failed to load savings goals', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to load savings goals.'));
     } finally {
       setLoading(false);
     }
@@ -89,19 +93,24 @@ export const SavingsPage: React.FC = () => {
 
   const handleDeleteGoal = async (id: number) => {
     if (!window.confirm('Delete this savings vault?')) return;
+    setErrorMsg(null);
     try {
       await savingsApi.delete(id);
       setGoals((prev) => prev.filter((g) => g.id !== id));
+      setSuccessMsg('Savings vault deleted.');
     } catch (err) {
-      console.error('Failed to delete goal', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete savings goal.'));
     }
   };
 
   const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
-        goalName: goalForm.goalName,
+        name: goalForm.goalName.trim(),
         targetAmount: parseFloat(goalForm.targetAmount),
         currentAmount: parseFloat(goalForm.currentAmount || '0'),
         targetDate: goalForm.targetDate,
@@ -111,28 +120,38 @@ export const SavingsPage: React.FC = () => {
       if (editingGoal) {
         const res = await savingsApi.update(editingGoal.id, payload);
         setGoals((prev) => prev.map((g) => (g.id === editingGoal.id ? res.data : g)));
+        setSuccessMsg('Savings goal updated in database.');
       } else {
         const res = await savingsApi.create(payload);
         setGoals((prev) => [res.data, ...prev]);
+        setSuccessMsg('Savings vault created in database.');
       }
       setIsModalOpen(false);
     } catch (err) {
-      console.error('Failed to save savings goal', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save savings goal.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleAddContribution = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeGoal) return;
+    if (!activeGoal || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const res = await savingsApi.addContribution(activeGoal.id, {
         amount: parseFloat(contribAmount),
-        note: contribNote,
+        notes: contribNote,
+        contributionDate: new Date().toISOString().split('T')[0],
       });
       setGoals((prev) => prev.map((g) => (g.id === activeGoal.id ? res.data : g)));
+      setSuccessMsg('Contribution saved to savings vault.');
       setIsContribOpen(false);
     } catch (err) {
-      console.error('Failed to add contribution', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to add contribution.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -142,6 +161,16 @@ export const SavingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && !isContribOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & ACTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -256,6 +285,20 @@ export const SavingsPage: React.FC = () => {
                       <span>Target Date: {formatDate(g.targetDate)}</span>
                       <span>Remaining: {formatCurrency(remaining)}</span>
                     </div>
+
+                    {g.contributions && g.contributions.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-finova-border space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-finova-muted">Recent Deposits ({g.contributions.length})</span>
+                        {g.contributions.slice(0, 3).map((c) => (
+                          <div key={c.id} className="flex items-center justify-between text-[11px] text-finova-text">
+                            <span className="truncate pr-2 text-finova-muted">
+                              {formatDate(c.contributionDate)}{c.notes ? ` • ${c.notes}` : ''}
+                            </span>
+                            <span className="font-bold text-sage-700">+{formatCurrency(c.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -301,6 +344,11 @@ export const SavingsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveGoal} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Goal Name
@@ -382,9 +430,10 @@ export const SavingsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  {editingGoal ? 'Update Goal' : 'Save Vault'}
+                  {submitting ? 'Saving...' : editingGoal ? 'Update Goal' : 'Save Vault'}
                 </button>
               </div>
             </form>
@@ -407,6 +456,11 @@ export const SavingsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddContribution} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">
                   Deposit Amount (₹)
@@ -459,9 +513,10 @@ export const SavingsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  Deposit Now
+                  {submitting ? 'Saving...' : 'Deposit Now'}
                 </button>
               </div>
             </form>

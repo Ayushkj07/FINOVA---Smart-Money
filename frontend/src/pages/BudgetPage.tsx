@@ -11,7 +11,7 @@ import {
   TrendingUp,
   ShieldAlert
 } from 'lucide-react';
-import { budgetApi } from '../services/api';
+import { budgetApi, getApiErrorMessage } from '../services/api';
 import { Budget, BudgetCategory } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { useOnRealtimeUpdate } from '../hooks/useRealtimeSync';
@@ -37,6 +37,11 @@ export const BudgetPage: React.FC = () => {
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [budgetName, setBudgetName] = useState('Monthly Student Budget');
+  const [periodType, setPeriodType] = useState<'MONTHLY' | 'WEEKLY'>('MONTHLY');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [totalLimit, setTotalLimit] = useState('15000');
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
@@ -58,9 +63,14 @@ export const BudgetPage: React.FC = () => {
       ]);
 
       if (curRes.status === 'fulfilled') setCurrentBudget(curRes.value.data);
-      if (allRes.status === 'fulfilled') setAllBudgets(allRes.value.data);
+      if (allRes.status === 'fulfilled') setAllBudgets(Array.isArray(allRes.value.data) ? allRes.value.data : []);
+      if (curRes.status === 'rejected') {
+        setErrorMsg(getApiErrorMessage(curRes.reason, 'Failed to load budget data.'));
+      } else {
+        setErrorMsg(null);
+      }
     } catch (err) {
-      console.error('Failed to load budget data', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to load budget data.'));
     } finally {
       setLoading(false);
     }
@@ -73,7 +83,10 @@ export const BudgetPage: React.FC = () => {
   useOnRealtimeUpdate(fetchBudgetData, ['BUDGET_UPDATED', 'BUDGET_DELETED', 'EXPENSE_CREATED', 'EXPENSE_UPDATED', 'EXPENSE_DELETED']);
 
   const handleOpenModal = () => {
+    setErrorMsg(null);
     if (currentBudget) {
+      setBudgetName(currentBudget.name || 'Monthly Student Budget');
+      setPeriodType((currentBudget.periodType as 'MONTHLY' | 'WEEKLY') || 'MONTHLY');
       setTotalLimit(String(currentBudget.totalBudgetLimit));
       setMonth(currentBudget.month);
       setYear(currentBudget.year);
@@ -81,7 +94,7 @@ export const BudgetPage: React.FC = () => {
         setCategories(
           currentBudget.categories.map((c) => ({
             categoryName: c.categoryName,
-            allocatedAmount: String(c.allocatedAmount || c.limitAmount || 0),
+            allocatedAmount: String(c.allocatedAmount ?? c.limitAmount ?? 0),
           }))
         );
       }
@@ -105,23 +118,43 @@ export const BudgetPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
     try {
       const payload = {
+        name: budgetName.trim() || `${periodType === 'WEEKLY' ? 'Weekly' : 'Monthly'} Budget - ${month}/${year}`,
+        periodType,
         totalBudgetLimit: parseFloat(totalLimit),
         month: Number(month),
         year: Number(year),
         categories: categories.map((c) => ({
           categoryName: c.categoryName,
-          allocatedAmount: parseFloat(c.allocatedAmount || '0'),
+          limitAmount: parseFloat(c.allocatedAmount || '0'),
         })),
       };
 
       const res = await budgetApi.createOrUpdate(payload);
       setCurrentBudget(res.data);
+      setSuccessMsg('Budget saved to database with live expense tracking.');
       setIsModalOpen(false);
-      fetchBudgetData();
+      await fetchBudgetData();
     } catch (err) {
-      console.error('Failed to save budget', err);
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save budget plan.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteBudget = async (id: number) => {
+    if (!window.confirm('Delete this budget plan?')) return;
+    setErrorMsg(null);
+    try {
+      await budgetApi.delete(id);
+      setSuccessMsg('Budget plan deleted.');
+      await fetchBudgetData();
+    } catch (err) {
+      setErrorMsg(getApiErrorMessage(err, 'Failed to delete budget plan.'));
     }
   };
 
@@ -169,6 +202,16 @@ export const BudgetPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {errorMsg && !isModalOpen && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-xs font-semibold text-sage-800">
+          {successMsg}
+        </div>
+      )}
       {/* HEADER & ACTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -177,13 +220,40 @@ export const BudgetPage: React.FC = () => {
             Set proactive spending boundaries with 70%, 90%, and 100% automated alerts.
           </p>
         </div>
-        <button
-          onClick={handleOpenModal}
-          className="inline-flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{currentBudget ? 'Edit Monthly Budget' : 'Create Monthly Budget'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {allBudgets.length > 0 && (
+            <select
+              value={currentBudget?.id || ''}
+              onChange={(e) => {
+                const found = allBudgets.find((b) => b.id === Number(e.target.value));
+                if (found) setCurrentBudget(found);
+              }}
+              className="px-3 py-2 rounded-xl border border-finova-border bg-white text-xs font-semibold text-finova-text"
+            >
+              {allBudgets.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name || `${b.month}/${b.year}`} ({b.periodType || 'MONTHLY'})
+                </option>
+              ))}
+            </select>
+          )}
+          {currentBudget && (
+            <button
+              onClick={() => handleDeleteBudget(currentBudget.id)}
+              title="Delete Budget Plan"
+              className="p-2.5 rounded-xl border border-red-200 bg-red-50 text-finova-danger hover:bg-red-100"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            onClick={handleOpenModal}
+            className="inline-flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{currentBudget ? 'Edit Budget' : 'Create Budget'}</span>
+          </button>
+        </div>
       </div>
 
       {/* MONTHLY UTILIZATION OVERVIEW CARD */}
@@ -320,6 +390,35 @@ export const BudgetPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-finova-danger">
+                  {errorMsg}
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">Budget Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={budgetName}
+                    onChange={(e) => setBudgetName(e.target.value)}
+                    placeholder="e.g. Monthly Student Budget"
+                    className="w-full px-3 py-2 rounded-xl border border-finova-border text-finova-text"
+                  />
+                </div>
+                <div className="col-span-1">
+                  <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">Period</label>
+                  <select
+                    value={periodType}
+                    onChange={(e) => setPeriodType(e.target.value as 'MONTHLY' | 'WEEKLY')}
+                    className="w-full px-3 py-2 rounded-xl border border-finova-border text-finova-text bg-white"
+                  >
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="WEEKLY">Weekly</option>
+                  </select>
+                </div>
+              </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-1">
                   <label className="block font-bold text-finova-text uppercase tracking-wider mb-1">Month</label>
@@ -384,6 +483,9 @@ export const BudgetPage: React.FC = () => {
                         }}
                         className="flex-1 px-3 py-2 rounded-xl border border-finova-border bg-white text-finova-text"
                       >
+                        {!DEFAULT_CATEGORIES.includes(c.categoryName) && c.categoryName && (
+                          <option value={c.categoryName}>{c.categoryName}</option>
+                        )}
                         {DEFAULT_CATEGORIES.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
@@ -419,9 +521,10 @@ export const BudgetPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark font-bold text-white shadow-xs disabled:opacity-50"
                 >
-                  Save Budget Plan
+                  {submitting ? 'Saving...' : 'Save Budget Plan'}
                 </button>
               </div>
             </form>

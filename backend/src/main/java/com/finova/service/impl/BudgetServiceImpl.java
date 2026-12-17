@@ -5,6 +5,7 @@ import com.finova.dto.budget.BudgetRequest;
 import com.finova.dto.budget.BudgetResponse;
 import com.finova.entity.Budget;
 import com.finova.entity.BudgetCategory;
+import com.finova.entity.Expense;
 import com.finova.entity.User;
 import com.finova.exception.ResourceNotFoundException;
 import com.finova.exception.UnauthorizedException;
@@ -56,6 +57,7 @@ public class BudgetServiceImpl implements BudgetService {
                     .name("Monthly Student Budget - " + today.getMonth().name())
                     .month(today.getMonthValue())
                     .year(today.getYear())
+                    .periodType("MONTHLY")
                     .totalBudgetLimit(BigDecimal.valueOf(18000.00))
                     .build();
             defaultBudget = budgetRepository.save(defaultBudget);
@@ -97,20 +99,29 @@ public class BudgetServiceImpl implements BudgetService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
         Optional<Budget> existingOpt = budgetRepository.findByUserIdAndMonthAndYear(userId, request.getMonth(), request.getYear());
+        String periodType = (request.getPeriodType() != null && "WEEKLY".equalsIgnoreCase(request.getPeriodType().trim()))
+                ? "WEEKLY"
+                : "MONTHLY";
+        String resolvedName = (request.getName() != null && !request.getName().isBlank())
+                ? request.getName().trim()
+                : (periodType.equals("WEEKLY") ? "Weekly Budget - " : "Monthly Budget - ")
+                    + request.getMonth() + "/" + request.getYear();
 
         Budget budget;
         if (existingOpt.isPresent()) {
             budget = existingOpt.get();
-            budget.setName(request.getName().trim());
+            budget.setName(resolvedName);
+            budget.setPeriodType(periodType);
             budget.setTotalBudgetLimit(request.getTotalBudgetLimit());
             // Clear existing categories
             budget.getCategories().clear();
         } else {
             budget = Budget.builder()
                     .user(user)
-                    .name(request.getName().trim())
+                    .name(resolvedName)
                     .month(request.getMonth())
                     .year(request.getYear())
+                    .periodType(periodType)
                     .totalBudgetLimit(request.getTotalBudgetLimit())
                     .categories(new ArrayList<>())
                     .build();
@@ -151,10 +162,28 @@ public class BudgetServiceImpl implements BudgetService {
     }
 
     private BudgetResponse enrichBudgetResponse(Long userId, Budget budget) {
-        LocalDate start = LocalDate.of(budget.getYear(), budget.getMonth(), 1);
-        LocalDate end = start.withDayOfMonth(start.lengthOfMonth());
+        String periodType = budget.getPeriodType() != null ? budget.getPeriodType() : "MONTHLY";
+        LocalDate monthStart = LocalDate.of(budget.getYear(), budget.getMonth(), 1);
+        LocalDate monthEnd = monthStart.withDayOfMonth(monthStart.lengthOfMonth());
+        LocalDate today = LocalDate.now();
 
-        BigDecimal totalSpent = expenseRepository.sumAmountByUserIdAndDateBetween(userId, start, end);
+        LocalDate start = monthStart;
+        LocalDate end = monthEnd;
+        if ("WEEKLY".equalsIgnoreCase(periodType)) {
+            if (today.getYear() == budget.getYear() && today.getMonthValue() == budget.getMonth()) {
+                start = today.minusDays(today.getDayOfWeek().getValue() - 1);
+                end = start.plusDays(6);
+                if (start.isBefore(monthStart)) start = monthStart;
+                if (end.isAfter(monthEnd)) end = monthEnd;
+            } else {
+                end = monthStart.plusDays(6);
+            }
+        }
+
+        List<Expense> periodExpenses = expenseRepository.findByUserIdAndDateBetweenOrderByDateDesc(userId, start, end);
+        BigDecimal totalSpent = periodExpenses.stream()
+                .map(Expense::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal remaining = budget.getTotalBudgetLimit().subtract(totalSpent);
 
         double totalUtil = 0.0;
@@ -168,9 +197,10 @@ public class BudgetServiceImpl implements BudgetService {
         List<BudgetCategoryDto> categoryDtos = new ArrayList<>();
         if (budget.getCategories() != null) {
             for (BudgetCategory cat : budget.getCategories()) {
-                BigDecimal catSpent = expenseRepository.sumAmountByUserIdAndCategoryAndDateBetween(
-                        userId, cat.getCategoryName(), start, end
-                );
+                BigDecimal catSpent = periodExpenses.stream()
+                        .filter(e -> categoryMatches(e.getCategoryName(), cat.getCategoryName()))
+                        .map(Expense::getAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
                 BigDecimal catRemaining = cat.getLimitAmount().subtract(catSpent);
 
                 double catUtil = 0.0;
@@ -196,6 +226,7 @@ public class BudgetServiceImpl implements BudgetService {
                 .name(budget.getName())
                 .month(budget.getMonth())
                 .year(budget.getYear())
+                .periodType(periodType)
                 .totalBudgetLimit(budget.getTotalBudgetLimit())
                 .totalSpentAmount(totalSpent)
                 .totalRemainingAmount(remaining)
@@ -203,6 +234,29 @@ public class BudgetServiceImpl implements BudgetService {
                 .alertLevel(overallAlert)
                 .categories(categoryDtos)
                 .build();
+    }
+
+    private boolean categoryMatches(String expenseCategory, String budgetCategory) {
+        if (expenseCategory == null || budgetCategory == null) return false;
+        String expNorm = normalizeCategoryKey(expenseCategory);
+        String budNorm = normalizeCategoryKey(budgetCategory);
+        return expNorm.equals(budNorm);
+    }
+
+    private String normalizeCategoryKey(String raw) {
+        String s = raw.trim().toLowerCase().replace("&", "and").replaceAll("\\s+", " ");
+        if (s.startsWith("food")) return "food";
+        if (s.startsWith("education") || s.contains("book")) return "education";
+        if (s.startsWith("accommodation") || s.contains("rent")) return "accommodation";
+        if (s.startsWith("health")) return "healthcare";
+        if (s.contains("mobile") || s.contains("internet")) return "mobile_internet";
+        if (s.startsWith("other") || s.contains("misc")) return "other";
+        if (s.startsWith("transport")) return "transportation";
+        if (s.startsWith("entertain")) return "entertainment";
+        if (s.startsWith("subscrip")) return "subscriptions";
+        if (s.startsWith("shop")) return "shopping";
+        if (s.startsWith("personal")) return "personal_care";
+        return s;
     }
 
     private String getAlertLevel(double utilPct) {

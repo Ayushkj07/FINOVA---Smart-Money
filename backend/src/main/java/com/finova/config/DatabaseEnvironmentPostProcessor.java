@@ -106,6 +106,12 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
             }
         }
 
+        // Fail clearly in cloud/prod rather than silently dropping to H2/in-memory
+        if (onRender && (rawUrl == null || rawUrl.isBlank() || rawUrl.trim().toLowerCase().startsWith("jdbc:h2:"))) {
+            throw new IllegalStateException(
+                    "Production cloud deployment requires SPRING_DATASOURCE_URL or DATABASE_URL pointing to MySQL. Refusing to fall back to H2/in-memory storage.");
+        }
+
         if (!normalizedProps.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("finovaNormalizedDataSource", normalizedProps));
         }

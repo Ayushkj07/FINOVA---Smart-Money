@@ -66,6 +66,7 @@ public class DebtServiceImpl implements DebtService {
                 .initialAmount(request.getInitialAmount())
                 .outstandingBalance(request.getInitialAmount())
                 .interestRate(request.getInterestRate() != null ? request.getInterestRate() : BigDecimal.ZERO)
+                .emiAmount(request.getEmiAmount())
                 .dueDate(request.getDueDate())
                 .description(request.getDescription())
                 .status(DebtStatus.ACTIVE)
@@ -92,6 +93,14 @@ public class DebtServiceImpl implements DebtService {
         debt.setDueDate(request.getDueDate());
         debt.setDescription(request.getDescription());
         if (request.getInterestRate() != null) debt.setInterestRate(request.getInterestRate());
+        debt.setEmiAmount(request.getEmiAmount());
+        if (request.getInitialAmount() != null && request.getInitialAmount().compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal paidSoFar = debt.getInitialAmount().subtract(debt.getOutstandingBalance()).max(BigDecimal.ZERO);
+            debt.setInitialAmount(request.getInitialAmount());
+            BigDecimal recalculatedBalance = request.getInitialAmount().subtract(paidSoFar).max(BigDecimal.ZERO);
+            debt.setOutstandingBalance(recalculatedBalance);
+            debt.setStatus(recalculatedBalance.compareTo(BigDecimal.ZERO) == 0 ? DebtStatus.PAID : DebtStatus.ACTIVE);
+        }
 
         DebtResponse response = mapToResponse(debtRepository.save(debt));
         realtimeSyncService.publishEvent(userId, "DEBT_UPDATED", response);
@@ -177,6 +186,7 @@ public class DebtServiceImpl implements DebtService {
                 .outstandingBalance(d.getOutstandingBalance())
                 .totalPaid(totalPaid)
                 .interestRate(d.getInterestRate())
+                .emiAmount(d.getEmiAmount())
                 .dueDate(d.getDueDate())
                 .description(d.getDescription())
                 .status(d.getStatus())

@@ -1,5 +1,6 @@
 package com.finova.dto.income;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.PaymentMethod;
 import com.finova.entity.enums.RecurrencePeriod;
 import jakarta.validation.constraints.NotBlank;
@@ -19,9 +20,11 @@ public class IncomeRequest {
     @Positive(message = "Amount must be greater than zero")
     private BigDecimal amount;
 
+    @JsonAlias("categoryName")
     @NotBlank(message = "Category is required")
     private String category;
 
+    @JsonAlias("incomeDate")
     @NotNull(message = "Date is required")
     private LocalDate date;
 

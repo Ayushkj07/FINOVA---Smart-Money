@@ -1,5 +1,6 @@
 package com.finova.dto.budget;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -13,6 +14,7 @@ public class BudgetCategoryDto {
     @NotBlank(message = "Category name is required")
     private String categoryName;
 
+    @JsonAlias("allocatedAmount")
     @NotNull(message = "Limit amount is required")
     @PositiveOrZero(message = "Limit amount must be zero or positive")
     private BigDecimal limitAmount;

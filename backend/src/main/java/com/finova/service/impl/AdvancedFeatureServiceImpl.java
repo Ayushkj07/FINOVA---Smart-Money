@@ -2,8 +2,10 @@ package com.finova.service.impl;
 
 import com.finova.dto.features.*;
 import com.finova.entity.*;
+import com.finova.entity.enums.BillingCycle;
 import com.finova.entity.enums.DebtType;
 import com.finova.entity.enums.SplitType;
+import com.finova.exception.BadRequestException;
 import com.finova.exception.ResourceNotFoundException;
 import com.finova.exception.UnauthorizedException;
 import com.finova.repository.*;
@@ -62,10 +64,13 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
 
         int memberCount = request.getMembers().size();
         BigDecimal equalShare = request.getTotalAmount().divide(BigDecimal.valueOf(memberCount), 2, RoundingMode.HALF_UP);
+        BigDecimal remainder = request.getTotalAmount().subtract(equalShare.multiply(BigDecimal.valueOf(memberCount)));
 
-        for (ExpenseSplitRequest.MemberSplitDto m : request.getMembers()) {
+        for (int idx = 0; idx < request.getMembers().size(); idx++) {
+            ExpenseSplitRequest.MemberSplitDto m = request.getMembers().get(idx);
             BigDecimal owed = (request.getSplitType() == SplitType.EXACT && m.getCustomAmount() != null)
-                    ? m.getCustomAmount() : equalShare;
+                    ? m.getCustomAmount()
+                    : (idx == 0 ? equalShare.add(remainder) : equalShare);
 
             ExpenseSplitMember member = ExpenseSplitMember.builder()
                     .expenseSplit(split)
@@ -93,6 +98,10 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
 
         ExpenseSplitMember member = expenseSplitMemberRepository.findById(memberId)
                 .orElseThrow(() -> new ResourceNotFoundException("Member not found with id: " + memberId));
+
+        if (!member.getExpenseSplit().getId().equals(splitId)) {
+            throw new ResourceNotFoundException("Member does not belong to split id: " + splitId);
+        }
 
         member.setIsPaid(true);
         member.setPaidAmount(member.getOwedAmount());
@@ -127,6 +136,19 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
         return mapToSplitResponse(expenseSplitRepository.save(split));
     }
 
+    @Override
+    @Transactional
+    public void deleteSplit(Long userId, Long splitId) {
+        ExpenseSplit split = expenseSplitRepository.findById(splitId)
+                .orElseThrow(() -> new ResourceNotFoundException("Split not found with id: " + splitId));
+
+        if (!split.getCreator().getId().equals(userId)) {
+            throw new UnauthorizedException("You are not authorized to delete this split");
+        }
+
+        expenseSplitRepository.delete(split);
+    }
+
     // --- FINANCIAL JOURNAL ---
 
     @Override
@@ -159,6 +181,26 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
 
     @Override
     @Transactional
+    public FinancialJournalResponse updateJournalEntry(Long userId, Long entryId, FinancialJournalRequest request) {
+        FinancialJournal entry = financialJournalRepository.findById(entryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Journal entry not found with id: " + entryId));
+
+        if (!entry.getUser().getId().equals(userId)) {
+            throw new UnauthorizedException("You are not authorized to edit this journal entry");
+        }
+
+        entry.setTitle(request.getTitle().trim());
+        entry.setEntryDate(request.getEntryDate());
+        entry.setNotes(request.getNotes());
+        if (request.getSentiment() != null) entry.setSentiment(request.getSentiment());
+        if (request.getCategory() != null) entry.setCategory(request.getCategory());
+        entry.setTags(request.getTags());
+
+        return mapToJournalResponse(financialJournalRepository.save(entry));
+    }
+
+    @Override
+    @Transactional
     public void deleteJournalEntry(Long userId, Long entryId) {
         FinancialJournal entry = financialJournalRepository.findById(entryId)
                 .orElseThrow(() -> new ResourceNotFoundException("Journal entry not found with id: " + entryId));
@@ -179,6 +221,28 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
                 .stream()
                 .map(this::mapToChallengeResponse)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FinancialChallenge> getAvailableChallenges() {
+        return financialChallengeRepository.findAll();
+    }
+
+    @Override
+    @Transactional
+    public ChallengeParticipantResponse createChallenge(Long userId, FinancialChallengeCreateRequest request) {
+        FinancialChallenge challenge = FinancialChallenge.builder()
+                .title(request.getTitle().trim())
+                .description(request.getDescription().trim())
+                .targetSavings(request.getTargetSavings())
+                .durationDays(request.getDurationDays())
+                .badgeName(request.getBadgeName() != null && !request.getBadgeName().isBlank() ? request.getBadgeName().trim() : "Finova Saver")
+                .badgeIcon(request.getBadgeIcon() != null ? request.getBadgeIcon() : "Award")
+                .category(request.getCategory() != null ? request.getCategory() : "SAVINGS")
+                .build();
+        challenge = financialChallengeRepository.save(challenge);
+        return joinChallenge(userId, challenge.getId());
     }
 
     @Override
@@ -218,6 +282,10 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
             throw new UnauthorizedException("Unauthorized");
         }
 
+        if (progress == null || progress.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BadRequestException("Progress amount must be greater than zero.");
+        }
+
         participant.setCurrentProgress(participant.getCurrentProgress().add(progress));
         if (participant.getCurrentProgress().compareTo(participant.getChallenge().getTargetSavings()) >= 0) {
             participant.setStatus("COMPLETED");
@@ -246,8 +314,12 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
         List<ExpensePredictorResponse.CategoryPrediction> predictions = new ArrayList<>();
 
         BigDecimal predictedTotal = BigDecimal.ZERO;
+        boolean hasSubCategory = false;
         for (Object[] cat : categories) {
             String catName = (String) cat[0];
+            if (catName != null && catName.toLowerCase().contains("subscrip")) {
+                hasSubCategory = true;
+            }
             BigDecimal currentAmt = (BigDecimal) cat[1];
 
             // 3-month seasonal trend simulation
@@ -264,6 +336,27 @@ public class AdvancedFeatureServiceImpl implements AdvancedFeatureService {
                     .predictedAmount(predictedCatAmt)
                     .trendPercentage(Math.round((factor - 1.0) * 1000.0) / 10.0)
                     .reason(String.format("Calculated based on 60-day historical moving average and seasonal spending curves for %s.", catName))
+                    .build());
+        }
+
+        BigDecimal monthlySubs = subscriptionRepository.findByUserIdAndIsActiveTrueOrderByNextRenewalDateAsc(userId)
+                .stream()
+                .map(s -> {
+                    BigDecimal amt = s.getAmount() != null ? s.getAmount() : BigDecimal.ZERO;
+                    if (s.getBillingCycle() == BillingCycle.ANNUAL) return amt.divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                    if (s.getBillingCycle() == BillingCycle.WEEKLY) return amt.multiply(BigDecimal.valueOf(4));
+                    return amt;
+                })
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        if (!hasSubCategory && monthlySubs.compareTo(BigDecimal.ZERO) > 0) {
+            predictedTotal = predictedTotal.add(monthlySubs);
+            predictions.add(ExpensePredictorResponse.CategoryPrediction.builder()
+                    .category("Subscriptions (Recurring)")
+                    .historicalAverage(monthlySubs)
+                    .predictedAmount(monthlySubs)
+                    .trendPercentage(0.0)
+                    .reason("Normalized monthly recurring commitment from your active subscriptions.")
                     .build());
         }
 

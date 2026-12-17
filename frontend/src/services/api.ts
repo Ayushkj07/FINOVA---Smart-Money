@@ -29,38 +29,45 @@ import {
   GoogleSyncLog,
   GoogleAuthChallengeResponse
 } from '../types';
-import {
-  mockUserStudent,
-  mockDashboardSummary,
-  mockDashboardAnalytics,
-  mockHealthScore,
-  mockExpenses,
-  mockIncomes,
-  mockBudgets,
-  mockSavingsGoals,
-  mockDebts,
-  mockSubscriptions,
-  mockAiInsights,
-  mockGoogleStatus,
-  mockCalendarEvents,
-  mockDriveFiles,
-  mockSyncLogs,
-  mockNotifications,
-  mockAdminStats,
-  mockAdminUsers,
-  mockAdminTickets
-} from './mockData';
 
-const resolveApiBaseUrl = (): string => {
+export const resolveApiBaseUrl = (): string => {
   const raw = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
   if (!raw) return '/api';
   const trimmed = raw.replace(/\/+$/, '');
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 };
 
+export const getApiErrorMessage = (error: any, fallback = 'Request failed. Please try again.'): string => {
+  if (!error) return fallback;
+  const status = error?.response?.status;
+  const data = error?.response?.data;
+
+  if (data?.validationErrors && typeof data.validationErrors === 'object') {
+    const details = Object.entries(data.validationErrors)
+      .map(([field, msg]) => `${field}: ${msg}`)
+      .join(', ');
+    if (details) return details;
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    return data.message;
+  }
+  if (!error.response) {
+    if (error.code === 'ECONNABORTED') {
+      return 'Server timed out while waiting for a response. The backend may be waking up—please retry.';
+    }
+    return 'Network error: Unable to reach FINOVA backend API. Please verify connection and try again.';
+  }
+  if (status === 401) return 'Session expired or unauthorized. Please sign in again.';
+  if (status === 403) return 'You do not have permission to access or modify this record.';
+  if (status === 404) return 'Requested record or endpoint was not found.';
+  if (status === 409) return 'A conflicting record already exists.';
+  if (status >= 500) return 'Server or database error occurred while saving your record.';
+  return fallback;
+};
+
 const api = axios.create({
   baseURL: resolveApiBaseUrl(),
-  timeout: 15000,
+  timeout: 45000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -75,12 +82,19 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Refresh token and Vercel/Offline fallback interceptor
+// Refresh JWT token on 401; never mask database/API errors with mock data
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest?._retry) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !String(originalRequest.url || '').includes('/auth/login') &&
+      !String(originalRequest.url || '').includes('/auth/register') &&
+      !String(originalRequest.url || '').includes('/auth/refresh')
+    ) {
       originalRequest._retry = true;
       const refreshToken = localStorage.getItem('finova_refresh_token');
       if (refreshToken) {
@@ -88,7 +102,7 @@ api.interceptors.response.use(
           const res = await axios.post<AuthResponse>(
             `${resolveApiBaseUrl()}/auth/refresh`,
             { refreshToken },
-            { timeout: 15000 }
+            { timeout: 30000 }
           );
           if (res.data.token) {
             localStorage.setItem('finova_token', res.data.token);
@@ -98,120 +112,21 @@ api.interceptors.response.use(
             originalRequest.headers.Authorization = `Bearer ${res.data.token}`;
             return api(originalRequest);
           }
-        } catch (refreshErr) {
+        } catch {
           localStorage.removeItem('finova_token');
           localStorage.removeItem('finova_refresh_token');
           localStorage.removeItem('finova_user');
-          if (!window.location.pathname.includes('/callback')) {
+          if (!window.location.pathname.includes('/callback') && !window.location.pathname.includes('/login')) {
             window.location.href = '/login';
           }
           return Promise.reject(error);
         }
-      }
-    }
-
-    // Vercel Preview / Offline Fallback Handler for UI preview
-    const isFallbackNeeded = !error.response || error.response.status === 404 || error.response.status >= 500;
-    if (isFallbackNeeded && originalRequest?.url) {
-      const url = originalRequest.url;
-      const method = (originalRequest.method || 'get').toLowerCase();
-
-      // Never mock authentication, OAuth, or FINOVA 2.0 real protection/learning/trading/admin APIs
-      if (
-        url.includes('/auth/') ||
-        url.includes('/integrations/google/connect') ||
-        url.includes('/integrations/google/config') ||
-        url.includes('/integrations/google/callback') ||
-        url.includes('/protection/') ||
-        url.includes('/documents') ||
-        url.includes('/user-reports') ||
-        url.includes('/education/') ||
-        url.includes('/trading/') ||
-        url.includes('/intelligence/') ||
-        url.includes('/preferences') ||
-        url.includes('/admin/v2')
-      ) {
-        return Promise.reject(error);
-      }
-
-      let fallbackData: any = null;
-      if (url.includes('/dashboard/summary')) {
-        fallbackData = mockDashboardSummary;
-      } else if (url.includes('/dashboard/analytics')) {
-        fallbackData = mockDashboardAnalytics;
-      } else if (url.includes('/dashboard/health-score')) {
-        fallbackData = mockHealthScore;
-      } else if (url.includes('/expenses')) {
-        fallbackData = method === 'get' ? mockExpenses : { id: Date.now(), message: 'Expense recorded successfully.' };
-      } else if (url.includes('/incomes')) {
-        fallbackData = method === 'get' ? mockIncomes : { id: Date.now(), message: 'Income recorded successfully.' };
-      } else if (url.includes('/budgets')) {
-        fallbackData = method === 'get' ? mockBudgets : { id: Date.now(), message: 'Budget updated successfully.' };
-      } else if (url.includes('/savings')) {
-        fallbackData = method === 'get' ? mockSavingsGoals : { id: Date.now(), message: 'Savings goal updated successfully.' };
-      } else if (url.includes('/debts')) {
-        fallbackData = method === 'get' ? mockDebts : { id: Date.now(), message: 'Debt updated successfully.' };
-      } else if (url.includes('/subscriptions')) {
-        fallbackData = method === 'get' ? mockSubscriptions : { id: Date.now(), message: 'Subscription updated successfully.' };
-      } else if (url.includes('/ai/insights')) {
-        fallbackData = mockAiInsights;
-      } else if (url.includes('/ai/chat')) {
-        fallbackData = { response: 'Hello Ayush! I am FINOVA AI. Your finances look strong with an 88/100 Financial Health Score.' };
-      } else if (url.includes('/integrations/google/status')) {
-        fallbackData = mockGoogleStatus;
-      } else if (url.includes('/integrations/google/connect')) {
-        fallbackData = {
-          authUrl: '/settings/connected-apps/callback?code=google_instant_auth&state=mock_state',
-          state: 'mock_state',
-          serviceName: 'ALL',
-          scope: 'openid email profile'
-        };
-      } else if (url.includes('/integrations/google/calendar/sync')) {
-        fallbackData = {
-          eventsCreated: 2,
-          eventsUpdated: 0,
-          eventsDeleted: 0,
-          totalSynced: 2,
-          status: 'SUCCESS',
-          message: 'Synced 2 deadlines with Google Calendar.'
-        };
-      } else if (url.includes('/integrations/google/calendar/events')) {
-        fallbackData = mockCalendarEvents;
-      } else if (url.includes('/integrations/google/sheets/export')) {
-        fallbackData = {
-          spreadsheetId: 'sheet_demo_101',
-          spreadsheetUrl: 'https://docs.google.com/spreadsheets',
-          title: 'FINOVA_Student_Financials',
-          sheetsExported: ['Summary', 'Income', 'Expenses', 'Budgets', 'Savings', 'Debt', 'Subscriptions'],
-          status: 'SUCCESS',
-          exportedAt: new Date().toISOString()
-        };
-      } else if (url.includes('/integrations/google/drive/files')) {
-        fallbackData = mockDriveFiles;
-      } else if (url.includes('/integrations/google/sync-history')) {
-        fallbackData = mockSyncLogs;
-      } else if (url.includes('/notifications/unread/count')) {
-        fallbackData = { unreadCount: 2 };
-      } else if (url.includes('/notifications')) {
-        fallbackData = mockNotifications;
-      } else if (url.includes('/admin/stats')) {
-        fallbackData = mockAdminStats;
-      } else if (url.includes('/admin/users')) {
-        fallbackData = mockAdminUsers;
-      } else if (url.includes('/admin/tickets')) {
-        fallbackData = mockAdminTickets;
-      } else if (method !== 'get') {
-        fallbackData = { message: 'Action completed successfully.' };
-      }
-
-      if (fallbackData !== null) {
-        return Promise.resolve({
-          data: fallbackData,
-          status: 200,
-          statusText: 'OK',
-          headers: {},
-          config: originalRequest
-        });
+      } else {
+        localStorage.removeItem('finova_token');
+        localStorage.removeItem('finova_user');
+        if (!window.location.pathname.includes('/callback') && !window.location.pathname.includes('/login')) {
+          window.location.href = '/login';
+        }
       }
     }
 
@@ -337,14 +252,19 @@ export const featuresApi = {
   markMemberPaid: (splitId: number, memberId: number) =>
     api.patch<ExpenseSplit>(`/features/splits/${splitId}/members/${memberId}/paid`),
   settleSplit: (splitId: number) => api.patch<ExpenseSplit>(`/features/splits/${splitId}/settle`),
+  deleteSplit: (splitId: number) => api.delete(`/features/splits/${splitId}`),
 
   // Journal
   getJournal: () => api.get<FinancialJournal[]>('/features/journal'),
   createJournal: (data: any) => api.post<FinancialJournal>('/features/journal', data),
+  updateJournal: (id: number, data: any) => api.put<FinancialJournal>(`/features/journal/${id}`, data),
   deleteJournal: (id: number) => api.delete(`/features/journal/${id}`),
 
   // Challenges
   getChallenges: () => api.get<ChallengeParticipant[]>('/features/challenges'),
+  getAvailableChallenges: () => api.get<any[]>('/features/challenges/available'),
+  createChallenge: (data: { title: string; description: string; targetSavings: number; durationDays: number; badgeName?: string; category?: string }) =>
+    api.post<ChallengeParticipant>('/features/challenges', data),
   joinChallenge: (id: number) => api.post<ChallengeParticipant>(`/features/challenges/${id}/join`),
   logChallengeProgress: (id: number, amount: number) =>
     api.post<ChallengeParticipant>(`/features/challenges/participants/${id}/progress?amount=${amount}`),

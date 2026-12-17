@@ -1,5 +1,6 @@
 package com.finova.dto.debt;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.finova.entity.enums.DebtType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -11,9 +12,11 @@ public class DebtRequest {
 
 
 
+    @JsonAlias("debtType")
     @NotNull(message = "Debt type is required (BORROWED or LENT)")
     private DebtType type;
 
+    @JsonAlias("personName")
     @NotBlank(message = "Counterparty name is required")
     private String counterpartyName;
 
@@ -24,6 +27,8 @@ public class DebtRequest {
     private BigDecimal initialAmount;
 
     private BigDecimal interestRate = BigDecimal.ZERO;
+
+    private BigDecimal emiAmount;
 
     private LocalDate dueDate;
 
@@ -80,6 +85,14 @@ public class DebtRequest {
 
     public void setInterestRate(BigDecimal interestRate) {
         this.interestRate = interestRate;
+    }
+
+    public BigDecimal getEmiAmount() {
+        return this.emiAmount;
+    }
+
+    public void setEmiAmount(BigDecimal emiAmount) {
+        this.emiAmount = emiAmount;
     }
 
     public LocalDate getDueDate() {

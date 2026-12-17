@@ -65,8 +65,9 @@ public class SubscriptionServiceImpl implements SubscriptionService {
                 .user(user)
                 .name(request.getName().trim())
                 .amount(request.getAmount())
-                .billingCycle(request.getBillingCycle())
+                .billingCycle(request.getBillingCycle() != null ? request.getBillingCycle() : com.finova.entity.enums.BillingCycle.MONTHLY)
                 .category(request.getCategory() != null ? request.getCategory() : "ENTERTAINMENT")
+                .startDate(request.getStartDate())
                 .nextRenewalDate(request.getNextRenewalDate())
                 .isActive(request.getIsActive() != null ? request.getIsActive() : true)
                 .reminderDaysBefore(request.getReminderDaysBefore() != null ? request.getReminderDaysBefore() : 3)
@@ -90,8 +91,9 @@ public class SubscriptionServiceImpl implements SubscriptionService {
 
         subscription.setName(request.getName().trim());
         subscription.setAmount(request.getAmount());
-        subscription.setBillingCycle(request.getBillingCycle());
+        if (request.getBillingCycle() != null) subscription.setBillingCycle(request.getBillingCycle());
         if (request.getCategory() != null) subscription.setCategory(request.getCategory());
+        subscription.setStartDate(request.getStartDate());
         subscription.setNextRenewalDate(request.getNextRenewalDate());
         if (request.getIsActive() != null) subscription.setIsActive(request.getIsActive());
         if (request.getReminderDaysBefore() != null) subscription.setReminderDaysBefore(request.getReminderDaysBefore());
@@ -141,6 +143,7 @@ public class SubscriptionServiceImpl implements SubscriptionService {
                 .amount(s.getAmount())
                 .billingCycle(s.getBillingCycle())
                 .category(s.getCategory())
+                .startDate(s.getStartDate())
                 .nextRenewalDate(s.getNextRenewalDate())
                 .isActive(s.getIsActive())
                 .reminderDaysBefore(s.getReminderDaysBefore())

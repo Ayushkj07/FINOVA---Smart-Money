@@ -33,6 +33,9 @@ public class Subscription {
     @Column(length = 50)
     private String category = "ENTERTAINMENT";
 
+    @Column(name = "start_date")
+    private LocalDate startDate;
+
     @Column(name = "next_renewal_date", nullable = false)
     private LocalDate nextRenewalDate;
 
@@ -87,6 +90,14 @@ public class Subscription {
 
     public String getName() {
         return this.name;
+    }
+
+    public LocalDate getStartDate() {
+        return this.startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
     }
 
     public void setName(String name) {
@@ -180,6 +191,7 @@ public class Subscription {
         private BigDecimal amount;
         private BillingCycle billingCycle;
         private String category;
+        private LocalDate startDate;
         private LocalDate nextRenewalDate;
         private Boolean isActive;
         private Integer reminderDaysBefore;
@@ -216,6 +228,11 @@ public class Subscription {
 
         public SubscriptionBuilder category(String category) {
             this.category = category;
+            return this;
+        }
+
+        public SubscriptionBuilder startDate(LocalDate startDate) {
+            this.startDate = startDate;
             return this;
         }
 
@@ -257,6 +274,7 @@ public class Subscription {
             instance.setAmount(this.amount);
             instance.setBillingCycle(this.billingCycle);
             instance.setCategory(this.category);
+            instance.setStartDate(this.startDate);
             instance.setNextRenewalDate(this.nextRenewalDate);
             instance.setIsActive(this.isActive);
             instance.setReminderDaysBefore(this.reminderDaysBefore);

@@ -78,6 +78,7 @@ export interface DashboardSummary {
   remainingMonthlyBudget: number;
   totalMonthlyBudgetLimit: number;
   budgetUtilizationPercentage: number;
+  monthlySubscriptionsSpend?: number;
   incomeChangePercentage: number;
   expenseChangePercentage: number;
   savingsChangePercentage: number;
@@ -174,6 +175,7 @@ export interface Budget {
   name?: string;
   month: number;
   year: number;
+  periodType?: 'MONTHLY' | 'WEEKLY';
   totalBudgetLimit: number;
   totalSpentAmount?: number;
   spentAmount?: number;
@@ -225,6 +227,7 @@ export interface Debt {
   remainingAmount?: number;
   totalPaid?: number;
   interestRate?: number;
+  emiAmount?: number;
   dueDate: string;
   description?: string;
   status: DebtStatus;
@@ -237,6 +240,7 @@ export interface Subscription {
   amount: number;
   billingCycle: BillingCycle;
   category: string;
+  startDate?: string;
   nextRenewalDate?: string;
   nextBillingDate?: string;
   isActive: boolean;
