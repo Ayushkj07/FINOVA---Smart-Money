@@ -27,7 +27,14 @@ import {
   GoogleDriveFile,
   GoogleDriveUploadResponse,
   GoogleSyncLog,
-  GoogleAuthChallengeResponse
+  GoogleAuthChallengeResponse,
+  AiStatus,
+  AiChatRequestPayload,
+  AiChatResponsePayload,
+  AiConversationSummary,
+  AiConversationDetail,
+  FinancialContextSnapshot,
+  BudgetAnalysisResponsePayload
 } from '../types';
 
 export const resolveApiBaseUrl = (): string => {
@@ -231,8 +238,23 @@ export const subscriptionApi = {
 
 // --- AI API ---
 export const aiApi = {
-  chat: (message: string, context?: string) =>
-    api.post<{ response: string; suggestions: string[]; modelUsed: string; disclaimer: string }>('/ai/chat', { message, conversationContext: context }),
+  getStatus: () => api.get<AiStatus>('/ai/status'),
+  chat: (payload: AiChatRequestPayload) =>
+    api.post<AiChatResponsePayload>('/ai/chat', payload, { timeout: 50000 }),
+  getConversations: (type?: string) =>
+    api.get<AiConversationSummary[]>('/ai/conversations', { params: type ? { type } : undefined }),
+  getConversation: (id: number) =>
+    api.get<AiConversationDetail>(`/ai/conversations/${id}`),
+  deleteConversation: (id: number) =>
+    api.delete<{ deleted: boolean; conversationId: number }>(`/ai/conversations/${id}`),
+  getBudgetContext: (month?: number, year?: number) =>
+    api.get<FinancialContextSnapshot>('/ai/budget/context', { params: { month, year } }),
+  analyzeBudget: (data?: { month?: number; year?: number; language?: string; question?: string }) =>
+    api.post<BudgetAnalysisResponsePayload>('/ai/budget/analyze', data || {}, { timeout: 50000 }),
+  recommendBudget: (data?: { month?: number; year?: number; language?: string; question?: string }) =>
+    api.post<BudgetAnalysisResponsePayload>('/ai/budget/recommendations', data || {}, { timeout: 50000 }),
+  getBudgetHistory: () =>
+    api.get<BudgetAnalysisResponsePayload[]>('/ai/budget/history'),
   getInsights: () => api.get<AiInsights>('/ai/insights'),
 };
 

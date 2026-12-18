@@ -466,3 +466,139 @@ export interface GoogleSyncLog {
   details: string;
   syncedAt: string;
 }
+
+export interface AiStatus {
+  enabled: boolean;
+  apiKeyConfigured: boolean;
+  liveReady: boolean;
+  configuredModel: string;
+  rateLimitPerHour: number;
+  remainingQuotaThisHour: number;
+  statusMessage: string;
+}
+
+export interface AiChatRequestPayload {
+  message: string;
+  conversationId?: number;
+  conversationContext?: string;
+  language?: string;
+  difficultyLevel?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  conversationType?: 'FINANCIAL_ASSISTANT' | 'BUDGET_AI';
+}
+
+export interface AiChatResponsePayload {
+  conversationId: number;
+  conversationTitle: string;
+  conversationType: string;
+  language: string;
+  messageId: number;
+  response: string;
+  suggestions: string[];
+  modelUsed: string;
+  timestamp: string;
+  disclaimer: string;
+}
+
+export interface AiConversationSummary {
+  id: number;
+  title: string;
+  conversationType: string;
+  language: string;
+  messageCount: number;
+  lastMessagePreview?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiMessageItem {
+  id: number;
+  role: 'USER' | 'ASSISTANT';
+  content: string;
+  modelUsed?: string;
+  createdAt: string;
+}
+
+export interface AiConversationDetail {
+  id: number;
+  title: string;
+  conversationType: string;
+  language: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: AiMessageItem[];
+}
+
+export interface CategoryBudgetComparison {
+  category: string;
+  budgetedLimit: number;
+  actualSpent: number;
+  remaining: number;
+  utilizationPercent: number;
+}
+
+export interface MonthlyTrendItem {
+  monthLabel: string;
+  income: number;
+  expenses: number;
+  netSavings: number;
+}
+
+export interface FinancialContextSnapshot {
+  periodLabel: string;
+  month: number;
+  year: number;
+  hasSufficientData: boolean;
+  monthlyIncome: number;
+  monthlyExpenses: number;
+  monthlyNetSavings: number;
+  savingsRatePercent: number;
+  budgetLimit: number;
+  budgetUtilizationPercent: number;
+  budgetRemaining: number;
+  totalSavingsBalance: number;
+  totalDebtBalance: number;
+  monthlySubscriptionTotal: number;
+  activeSubscriptionCount: number;
+  savingsGoalCount: number;
+  activeDebtCount: number;
+  transactionCountThisMonth: number;
+  categoryBreakdown: Record<string, number>;
+  budgetCategoryComparisons: CategoryBudgetComparison[];
+  threeMonthTrend: MonthlyTrendItem[];
+  activeSubscriptions: { name: string; amount: number; billingCycle: string; category: string }[];
+  savingsGoals: { name: string; currentAmount: number; targetAmount: number; progressPercent: number; targetDate?: string }[];
+  activeDebts: { counterparty: string; outstandingBalance: number; emiAmount: number; interestRate: number; dueDate?: string }[];
+}
+
+export interface RecommendedCategoryLimit {
+  category: string;
+  suggestedMonthlyLimitInr: string;
+  rationale: string;
+}
+
+export interface BudgetAnalysisResponsePayload {
+  analysisId?: number;
+  analysisType: string;
+  analysisPeriod: string;
+  language: string;
+  modelUsed: string;
+  insufficientData: boolean;
+  snapshot: FinancialContextSnapshot;
+  executiveSummary: string;
+  spendingBehaviourAnalysis: string;
+  financialHealthInsights: string;
+  debtBurdenAnalysis: string;
+  monthOverMonthAnalysis: string;
+  recommendedMonthlyBudgetTarget: string;
+  recommendedSavingsTarget: string;
+  overspendingAlerts: string[];
+  unnecessaryExpenses: string[];
+  unusualPatterns: string[];
+  recurringExpenseInsights: string[];
+  smartBudgetRecommendations: string[];
+  savingsRecommendations: string[];
+  actionableSteps: string[];
+  suggestedCategoryLimits: RecommendedCategoryLimit[];
+  disclaimer: string;
+  createdAt: string;
+}

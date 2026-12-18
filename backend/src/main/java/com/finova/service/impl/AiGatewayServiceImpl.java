@@ -94,13 +94,14 @@ public class AiGatewayServiceImpl implements AiGatewayService {
         }
         String safePrompt = clampText(systemPrompt + "\n\n" + userPrompt);
         try {
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent?key=" + geminiApiKey.trim();
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent";
             Map<String, Object> body = Map.of(
                     "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", safePrompt)))),
                     "generationConfig", Map.of("temperature", 0.25, "maxOutputTokens", 1400)
             );
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-goog-api-key", geminiApiKey.trim());
             ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 JsonNode root = objectMapper.readTree(res.getBody());
@@ -127,7 +128,7 @@ public class AiGatewayServiceImpl implements AiGatewayService {
         String jsonInstruction = "\nRespond with ONLY valid raw JSON matching the requested schema. Do not wrap in markdown or include extra prose.";
         String safePrompt = clampText(systemPrompt + jsonInstruction + "\n\n" + userPrompt);
         try {
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent?key=" + geminiApiKey.trim();
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent";
             Map<String, Object> body = Map.of(
                     "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", safePrompt)))),
                     "generationConfig", Map.of(
@@ -138,6 +139,7 @@ public class AiGatewayServiceImpl implements AiGatewayService {
             );
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-goog-api-key", geminiApiKey.trim());
             ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 JsonNode root = objectMapper.readTree(res.getBody());
@@ -165,7 +167,7 @@ public class AiGatewayServiceImpl implements AiGatewayService {
         }
         checkRateLimit(userId, "DOCUMENT_OCR");
         try {
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent?key=" + geminiApiKey.trim();
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel.trim() + ":generateContent";
             String base64 = Base64.getEncoder().encodeToString(imageBytes);
             Map<String, Object> body = Map.of(
                     "contents", List.of(Map.of(
@@ -179,6 +181,7 @@ public class AiGatewayServiceImpl implements AiGatewayService {
             );
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-goog-api-key", geminiApiKey.trim());
             ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 JsonNode root = objectMapper.readTree(res.getBody());

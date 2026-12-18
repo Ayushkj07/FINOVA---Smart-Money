@@ -151,6 +151,19 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(error, HttpStatus.CONFLICT);
     }
 
+    @ExceptionHandler(GeminiIntegrationException.class)
+    public ResponseEntity<ApiErrorResponse> handleGeminiIntegrationException(GeminiIntegrationException ex, HttpServletRequest request) {
+        HttpStatus status = ex.getHttpStatus() != null ? ex.getHttpStatus() : HttpStatus.BAD_GATEWAY;
+        ApiErrorResponse error = ApiErrorResponse.builder()
+                .status(status.value())
+                .error(ex.getErrorCode() != null ? ex.getErrorCode() : status.getReasonPhrase())
+                .message(ex.getMessage())
+                .path(request.getServletPath())
+                .timestamp(Instant.now())
+                .build();
+        return new ResponseEntity<>(error, status);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGlobalException(Exception ex, HttpServletRequest request) {
         log.error("Internal server error: ", ex);
