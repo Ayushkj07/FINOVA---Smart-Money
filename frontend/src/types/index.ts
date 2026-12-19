@@ -602,3 +602,58 @@ export interface BudgetAnalysisResponsePayload {
   disclaimer: string;
   createdAt: string;
 }
+
+export interface ScannerHealthStatus {
+  enabled: boolean;
+  daemonReachable: boolean;
+  signaturesLoaded: boolean;
+  engineVersion: string;
+  hostConfigured: string;
+  portConfigured: number;
+  message: string;
+}
+
+export interface StructuralCheckSummary {
+  detectedFormat: string;
+  declaredMimeType: string;
+  mimeMatched: boolean;
+  magicBytesValid: boolean;
+  imageDecoded: boolean;
+  reEncodedSanitized: boolean;
+  width?: number;
+  height?: number;
+  anomalyFlags: string[];
+}
+
+export interface GeminiImageScamResult {
+  aiAnalysisStatus: string;
+  detectedSuspiciousContent: string;
+  explanation: string;
+  warningSigns: string[];
+  riskScore: number;
+  riskCategory: string;
+  recommendedActions: string[];
+  extractedText: string;
+  modelUsed: string;
+  errorMessage?: string;
+}
+
+export interface SecureImageScanResponse {
+  scanId: string;
+  originalFilename: string;
+  fileType: string;
+  fileSize: number;
+  fileHash: string;
+  antivirusStatus: 'CLEAN' | 'MALICIOUS' | 'SUSPICIOUS' | 'SCAN_FAILED';
+  detectedThreat?: string;
+  scannerEngine?: string;
+  aiAnalysisStatus: 'COMPLETED' | 'BLOCKED' | 'FAILED' | 'NOT_RUN';
+  finalSecurityResult: string;
+  securityNotice: string;
+  safetyDisclaimer: string;
+  quarantined: boolean;
+  structuralChecks?: StructuralCheckSummary;
+  aiScamAnalysis?: GeminiImageScamResult;
+  scamAnalysisId?: number;
+  scanTimestamp: string;
+}

@@ -56,8 +56,11 @@ tools/
 Thumbs.db
 desktop.ini
 
-# 8. Logs & Uploads
+# 8. Logs, Uploads, Quarantine & Scan Staging
 logs/
+uploads/
+quarantine/
+scan-temp/
 *.log
 uploads/
 startup.log

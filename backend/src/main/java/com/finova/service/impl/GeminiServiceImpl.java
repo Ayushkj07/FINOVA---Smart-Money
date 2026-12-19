@@ -174,6 +174,32 @@ public class GeminiServiceImpl implements GeminiService {
             String... requiredFields
     ) {
         String rawText = callGemini(userId, moduleName, systemInstruction, List.of(), userMessage, true);
+        return parseAndValidateJson(userId, moduleName, rawText, requiredFields);
+    }
+
+    @Override
+    public JsonNode generateVisionStructuredJson(
+            Long userId,
+            String moduleName,
+            String systemInstruction,
+            byte[] imageBytes,
+            String mimeType,
+            String promptText,
+            String... requiredFields
+    ) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new GeminiIntegrationException(
+                    HttpStatus.BAD_REQUEST,
+                    "EMPTY_IMAGE_PAYLOAD",
+                    "Cannot send empty image to Gemini Vision analysis."
+            );
+        }
+        Map<String, Object> body = buildVisionRequestBody(systemInstruction, imageBytes, mimeType, promptText);
+        String rawText = executeGeminiRequest(userId, moduleName, promptText, body);
+        return parseAndValidateJson(userId, moduleName, rawText, requiredFields);
+    }
+
+    private JsonNode parseAndValidateJson(Long userId, String moduleName, String rawText, String... requiredFields) {
         String cleaned = stripMarkdownCodeFences(rawText);
         try {
             JsonNode node = objectMapper.readTree(cleaned);
@@ -220,13 +246,21 @@ public class GeminiServiceImpl implements GeminiService {
             String userMessage,
             boolean jsonMode
     ) {
+        Map<String, Object> body = buildRequestBody(systemInstruction, history, userMessage, jsonMode);
+        return executeGeminiRequest(userId, moduleName, userMessage, body);
+    }
+
+    private String executeGeminiRequest(
+            Long userId,
+            String moduleName,
+            String userMessageForEstimate,
+            Map<String, Object> body
+    ) {
         validateConfiguration();
         enforceRateLimit(userId);
 
         String targetModel = getConfiguredModel();
         String endpointUrl = String.format(GEMINI_BASE_URL, targetModel);
-
-        Map<String, Object> body = buildRequestBody(systemInstruction, history, userMessage, jsonMode);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -254,7 +288,7 @@ public class GeminiServiceImpl implements GeminiService {
                 }
 
                 String extractedText = extractCandidateText(responseBody);
-                int estimatedTokens = estimateTokens(userMessage, extractedText);
+                int estimatedTokens = estimateTokens(userMessageForEstimate, extractedText);
                 recordSafeAudit(userId, moduleName, estimatedTokens, "SUCCESS", "Live Gemini call succeeded");
                 return extractedText;
             } catch (GeminiIntegrationException ex) {
@@ -402,6 +436,38 @@ public class GeminiServiceImpl implements GeminiService {
         if (jsonMode) {
             generationConfig.put("responseMimeType", "application/json");
         }
+        body.put("generationConfig", generationConfig);
+        return body;
+    }
+
+    private Map<String, Object> buildVisionRequestBody(
+            String systemInstruction,
+            byte[] imageBytes,
+            String mimeType,
+            String promptText
+    ) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (systemInstruction != null && !systemInstruction.isBlank()) {
+            body.put("system_instruction", Map.of(
+                    "parts", List.of(Map.of("text", systemInstruction))
+            ));
+        }
+
+        String safeMime = (mimeType != null && !mimeType.isBlank()) ? mimeType : "image/png";
+        String base64 = Base64.getEncoder().encodeToString(imageBytes);
+
+        body.put("contents", List.of(Map.of(
+                "role", "user",
+                "parts", List.of(
+                        Map.of("text", promptText != null ? promptText : "Analyze this verified financial image."),
+                        Map.of("inline_data", Map.of("mime_type", safeMime, "data", base64))
+                )
+        )));
+
+        Map<String, Object> generationConfig = new LinkedHashMap<>();
+        generationConfig.put("temperature", 0.2);
+        generationConfig.put("maxOutputTokens", 1800);
+        generationConfig.put("responseMimeType", "application/json");
         body.put("generationConfig", generationConfig);
         return body;
     }

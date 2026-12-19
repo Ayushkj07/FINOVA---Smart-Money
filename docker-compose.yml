@@ -39,10 +39,32 @@ services:
       SPRING_DATASOURCE_PASSWORD: finova_password
       JWT_SECRET: c2VjdXJlX2Zpbm92YV9zZWNyZXRfa2V5X2Zvcl9qd3Rfc2lnbmluZ18yMDI2X2ZpbnRlY2hfcGxhdGZvcm0=
       GEMINI_API_KEY: ${GEMINI_API_KEY:-AIzaSyDemoKeyForFinovaChatbot2026}
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      QUARANTINE_DIR: /var/data/quarantine
+      SCAN_TEMP_DIR: /var/data/scan-temp
     ports:
       - '8080:8080'
     networks:
       - finova-network
+
+  clamav:
+    build:
+      context: ./clamav
+      dockerfile: Dockerfile
+    container_name: finova-clamav
+    restart: unless-stopped
+    volumes:
+      - clamav-db:/var/lib/clamav
+    networks:
+      - finova-network
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 60s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
 
   frontend:
     build:
@@ -60,6 +82,7 @@ services:
 
 volumes:
   mysql-data:
+  clamav-db:
 
 networks:
   finova-network:

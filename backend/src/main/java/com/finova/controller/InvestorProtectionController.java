@@ -1,8 +1,11 @@
 package com.finova.controller;
 
 import com.finova.dto.protection.ProtectionDtos.*;
+import com.finova.dto.protection.SecurityScanDtos.ScannerHealthStatusDto;
+import com.finova.dto.protection.SecurityScanDtos.SecureImageScanResponse;
 import com.finova.entity.AiAssessmentAudit;
 import com.finova.security.UserPrincipal;
+import com.finova.service.FileSecurityService;
 import com.finova.service.InvestorProtectionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,9 +23,44 @@ import java.util.List;
 public class InvestorProtectionController {
 
     private final InvestorProtectionService protectionService;
+    private final FileSecurityService fileSecurityService;
 
-    public InvestorProtectionController(InvestorProtectionService protectionService) {
+    public InvestorProtectionController(
+            InvestorProtectionService protectionService,
+            FileSecurityService fileSecurityService
+    ) {
         this.protectionService = protectionService;
+        this.fileSecurityService = fileSecurityService;
+    }
+
+    @GetMapping("/scam-detector/scanner-status")
+    @Operation(summary = "Check isolated ClamAV antivirus engine health and signature database readiness")
+    public ResponseEntity<ScannerHealthStatusDto> getScannerStatus() {
+        return ResponseEntity.ok(fileSecurityService.getScannerHealth());
+    }
+
+    @PostMapping(value = "/scam-detector/scan-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Scan uploaded JPG/JPEG/PNG/WEBP image with ClamAV + ImageIO before running Gemini scam analysis")
+    public ResponseEntity<SecureImageScanResponse> scanImageForMalwareAndScam(
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "text", required = false) String text) {
+        return ResponseEntity.ok(fileSecurityService.scanAndAnalyzeImage(userPrincipal.getId(), file, text));
+    }
+
+    @GetMapping("/scam-detector/scans")
+    @Operation(summary = "List user's image security and malware scan history")
+    public ResponseEntity<List<SecureImageScanResponse>> getImageScanHistory(
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+        return ResponseEntity.ok(fileSecurityService.getUserScanHistory(userPrincipal.getId()));
+    }
+
+    @GetMapping("/scam-detector/scans/{scanId}")
+    @Operation(summary = "Inspect an owned image security scan record by scanId")
+    public ResponseEntity<SecureImageScanResponse> getImageScanDetail(
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            @PathVariable String scanId) {
+        return ResponseEntity.ok(fileSecurityService.getOwnedScan(userPrincipal.getId(), scanId));
     }
 
     @PostMapping(value = "/scam-detector/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

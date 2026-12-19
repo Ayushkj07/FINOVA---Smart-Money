@@ -69,6 +69,20 @@ app:
   upload:
     dir: ${UPLOAD_DIR:./uploads}
     max-file-bytes: ${MAX_UPLOAD_BYTES:5242880}
+  security:
+    scanner:
+      enabled: ${CLAMAV_ENABLED:true}
+      host: ${CLAMAV_HOST:localhost}
+      port: ${CLAMAV_PORT:3310}
+      connect-timeout-ms: ${CLAMAV_CONNECT_TIMEOUT_MS:5000}
+      read-timeout-ms: ${CLAMAV_READ_TIMEOUT_MS:15000}
+      quarantine-dir: ${QUARANTINE_DIR:./quarantine}
+      temp-dir: ${SCAN_TEMP_DIR:./scan-temp}
+      max-image-bytes: ${MAX_IMAGE_SCAN_BYTES:5242880}
+      max-image-width: ${MAX_IMAGE_WIDTH:6000}
+      max-image-height: ${MAX_IMAGE_HEIGHT:6000}
+      max-image-pixels: ${MAX_IMAGE_PIXELS:24000000}
+      rate-limit-per-hour: ${IMAGE_SCAN_RATE_LIMIT_HOUR:30}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
     client-secret: ${GOOGLE_CLIENT_SECRET:}

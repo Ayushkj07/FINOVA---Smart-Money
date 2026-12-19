@@ -438,6 +438,18 @@ export const protectionApi = {
   },
   analyzeScamText: (text: string) => api.post('/protection/scam-detector/analyze-text', { text }, { timeout: 25000 }),
   getScamHistory: () => api.get('/protection/scam-detector/history'),
+  getScannerStatus: () => api.get('/protection/scam-detector/scanner-status'),
+  scanImageSecurity: (file: File, text?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (text && text.trim()) fd.append('text', text.trim());
+    return api.post('/protection/scam-detector/scan-image', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    });
+  },
+  getSecurityScans: () => api.get('/protection/scam-detector/scans'),
+  getSecurityScanById: (scanId: string) => api.get(`/protection/scam-detector/scans/${encodeURIComponent(scanId)}`),
 
   checkMisinformation: (text: string) => api.post('/protection/misinformation/check', { text }, { timeout: 25000 }),
   flagMisinformation: (id: number, feedbackNote: string) =>

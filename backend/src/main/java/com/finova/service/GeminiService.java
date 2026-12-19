@@ -34,4 +34,14 @@ public interface GeminiService {
             String userMessage,
             String... requiredFields
     );
+
+    JsonNode generateVisionStructuredJson(
+            Long userId,
+            String moduleName,
+            String systemInstruction,
+            byte[] imageBytes,
+            String mimeType,
+            String promptText,
+            String... requiredFields
+    );
 }
