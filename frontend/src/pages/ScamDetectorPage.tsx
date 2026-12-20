@@ -26,7 +26,10 @@ const RISK_STYLES: Record<string, string> = {
   MEDIUM: 'bg-amber-50 text-amber-700 border-amber-200',
   HIGH: 'bg-orange-50 text-orange-700 border-orange-200',
   CRITICAL: 'bg-red-50 text-finova-danger border-red-200',
-  UNANALYZED: 'bg-slate-100 text-slate-700 border-slate-200',
+  CRITICAL_MALWARE: 'bg-red-100 text-red-900 border-red-300',
+  SUSPICIOUS: 'bg-orange-50 text-orange-800 border-orange-300',
+  UNKNOWN: 'bg-amber-50 text-amber-800 border-amber-300',
+  AI_ANALYSIS_UNAVAILABLE: 'bg-slate-100 text-slate-700 border-slate-300',
 };
 
 const AV_STATUS_STYLES: Record<string, string> = {
@@ -45,6 +48,7 @@ export const ScamDetectorPage: React.FC = () => {
   const [analyzing, setAnalyzing] = useState(false);
   const [scanStage, setScanStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activePanel, setActivePanel] = useState<'IMAGE_SCAN' | 'TEXT_DOC_SCAN'>('IMAGE_SCAN');
   const [result, setResult] = useState<any | null>(null);
   const [imageScanResult, setImageScanResult] = useState<SecureImageScanResponse | null>(null);
   const [scannerHealth, setScannerHealth] = useState<ScannerHealthStatus | null>(null);
@@ -61,15 +65,17 @@ export const ScamDetectorPage: React.FC = () => {
         protectionApi.getScannerStatus(),
         protectionApi.getSecurityScans(),
       ]);
-      setHistory(hRes.data || []);
+      const scamList = hRes.data || [];
+      const secList = secScansRes.data || [];
+      setHistory(scamList);
       setDocuments(dRes.data || []);
       setScannerHealth(scanHealthRes.data || null);
-      setSecurityScans(secScansRes.data || []);
-      if (!result && hRes.data?.length > 0) {
-        setResult(hRes.data[0]);
-      }
-      if (!imageScanResult && secScansRes.data?.length > 0) {
-        setImageScanResult(secScansRes.data[0]);
+      setSecurityScans(secList);
+      if (!imageScanResult && secList.length > 0) {
+        setImageScanResult(secList[0]);
+      } else if (!result && scamList.length > 0 && secList.length === 0) {
+        setResult(scamList[0]);
+        setActivePanel('TEXT_DOC_SCAN');
       }
     } catch {
       // Initial empty history allowed
@@ -99,9 +105,10 @@ export const ScamDetectorPage: React.FC = () => {
     setAnalyzing(true);
     try {
       if (selectedFile && isImageFile(selectedFile)) {
-        setScanStage('Running ClamAV malware scan, structural image verification & safe AI check...');
+        setScanStage('Running antivirus malware scan, structural verification & safe Gemini AI analysis...');
         const scanRes = await protectionApi.scanImageSecurity(selectedFile, text.trim() || undefined);
         setImageScanResult(scanRes.data);
+        setActivePanel('IMAGE_SCAN');
         setSelectedFile(null);
         await loadData();
       } else {
@@ -110,6 +117,7 @@ export const ScamDetectorPage: React.FC = () => {
           ? await protectionApi.analyzeScamFile({ text: text.trim() || undefined, file: selectedFile })
           : await protectionApi.analyzeScamText(text.trim());
         setResult(res.data);
+        setActivePanel('TEXT_DOC_SCAN');
         setSelectedFile(null);
         await loadData();
       }
@@ -170,6 +178,23 @@ export const ScamDetectorPage: React.FC = () => {
     }
   };
 
+  const formatRiskLevelLabel = (scan: SecureImageScanResponse): string => {
+    if (scan.antivirusStatus === 'SCAN_FAILED') return 'UNKNOWN';
+    if (scan.antivirusStatus === 'MALICIOUS') return 'CRITICAL MALWARE';
+    if (scan.antivirusStatus === 'SUSPICIOUS') return 'SUSPICIOUS';
+    if (scan.aiAnalysisStatus !== 'COMPLETED') return 'AI ANALYSIS UNAVAILABLE';
+    return `${scan.riskCategory} RISK`;
+  };
+
+  const formatScoreDisplay = (scan: SecureImageScanResponse): string => {
+    if (scan.antivirusStatus === 'SCAN_FAILED') return 'Unavailable (Scan Failed)';
+    if (scan.antivirusStatus === 'MALICIOUS' || scan.antivirusStatus === 'SUSPICIOUS') return 'Blocked (Quarantined)';
+    if (scan.aiAnalysisStatus !== 'COMPLETED' || scan.riskScore === null || scan.riskScore === undefined) {
+      return 'AI Analysis Unavailable';
+    }
+    return `${scan.riskScore} / 100`;
+  };
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-finova-border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -192,8 +217,8 @@ export const ScamDetectorPage: React.FC = () => {
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>
                   {scannerHealth.daemonReachable
-                    ? `ClamAV Live (${scannerHealth.engineVersion})`
-                    : 'ClamAV Offline (Strict Block Active)'}
+                    ? `Scanner Ready (${scannerHealth.engineVersion})`
+                    : 'Antivirus Scanner Offline (Fail-Closed Active)'}
                 </span>
                 <RefreshCw className="w-3 h-3" />
               </button>
@@ -203,11 +228,11 @@ export const ScamDetectorPage: React.FC = () => {
             AI Investment Scam Detector &amp; Malware Image Scanner
           </h1>
           <p className="text-xs text-finova-muted mt-1 max-w-2xl">
-            Every uploaded image (JPG, JPEG, PNG, WEBP) undergoes mandatory ClamAV malware scanning, magic-byte &amp; ImageIO structural verification, and quarantine isolation before Google Gemini visually inspects financial scam &amp; phishing content.
+            Every uploaded image (JPG, JPEG, PNG, WEBP) undergoes mandatory antivirus scanning, magic-byte &amp; structural verification, and quarantine isolation before Google Gemini visually inspects financial scam &amp; phishing content.
           </p>
         </div>
         <div className="text-[11px] bg-secondary-bg border border-finova-border rounded-2xl px-4 py-3 text-finova-muted max-w-sm">
-          <strong className="text-finova-text">Defense-in-Depth Security:</strong> {t('common.educationalOnly')}
+          <strong className="text-finova-text">Fail-Closed Protection:</strong> {t('common.educationalOnly')}
         </div>
       </div>
 
@@ -257,7 +282,7 @@ export const ScamDetectorPage: React.FC = () => {
                   : 'Choose JPG, JPEG, PNG, WEBP, PDF, or TXT file'}
               </span>
               <span className="text-[11px] text-finova-muted mt-1 text-center">
-                ClamAV scan → Magic-byte &amp; ImageIO sanitization → Quarantine on threat → Gemini AI
+                Antivirus scan → Magic-byte &amp; structural sanitization → Quarantine on threat → Gemini AI
               </span>
               <input
                 type="file"
@@ -285,7 +310,7 @@ export const ScamDetectorPage: React.FC = () => {
               {analyzing
                 ? 'Scanning & Analyzing...'
                 : selectedFile && isImageFile(selectedFile)
-                ? 'Run Malware Scan & Gemini Image Analysis'
+                ? 'Run Antivirus Scan & Gemini Image Analysis'
                 : 'Run Scam Risk Assessment'}
             </span>
           </button>
@@ -293,9 +318,9 @@ export const ScamDetectorPage: React.FC = () => {
           <div className="pt-2 border-t border-finova-border">
             <h3 className="text-xs font-bold text-finova-text mb-2 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-primary" />
-              <span>Recent Image Security Scans ({securityScans.length})</span>
+              <span>Image Security Scan History ({securityScans.length})</span>
             </h3>
-            <div className="space-y-2 max-h-52 overflow-y-auto">
+            <div className="space-y-2 max-h-56 overflow-y-auto">
               {securityScans.length === 0 ? (
                 <p className="text-[11px] text-finova-muted">No image security scans recorded yet.</p>
               ) : (
@@ -303,16 +328,29 @@ export const ScamDetectorPage: React.FC = () => {
                   <button
                     key={scan.scanId}
                     type="button"
-                    onClick={() => setImageScanResult(scan)}
-                    className="w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-xl bg-secondary-bg border border-finova-border hover:border-primary text-[11px]"
+                    onClick={() => {
+                      setImageScanResult(scan);
+                      setActivePanel('IMAGE_SCAN');
+                    }}
+                    className={`w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-xl border text-[11px] transition-colors ${
+                      activePanel === 'IMAGE_SCAN' && imageScanResult?.scanId === scan.scanId
+                        ? 'bg-lavender-50 border-primary'
+                        : 'bg-secondary-bg border-finova-border hover:border-primary'
+                    }`}
                   >
                     <div className="min-w-0">
                       <p className="font-semibold text-finova-text truncate">{scan.originalFilename}</p>
                       <p className="text-finova-muted">
-                        {scan.fileType} • {Math.max(1, Math.round(scan.fileSize / 1024))} KB • AI: {scan.aiAnalysisStatus}
+                        {Math.max(1, Math.round(scan.fileSize / 1024))} KB • AI: {scan.aiAnalysisStatus} •{' '}
+                        {scan.riskScore !== null && scan.riskScore !== undefined
+                          ? `Score: ${scan.riskScore}/100`
+                          : scan.finalSecurityResult}
+                      </p>
+                      <p className="text-[10px] text-finova-muted">
+                        {new Date(scan.scanTimestamp).toLocaleString()}
                       </p>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${AV_STATUS_STYLES[scan.antivirusStatus] || AV_STATUS_STYLES.SCAN_FAILED}`}>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex-shrink-0 ${AV_STATUS_STYLES[scan.antivirusStatus] || AV_STATUS_STYLES.SCAN_FAILED}`}>
                       {scan.antivirusStatus}
                     </span>
                   </button>
@@ -352,69 +390,107 @@ export const ScamDetectorPage: React.FC = () => {
         </form>
 
         <div className="lg:col-span-7 space-y-6">
-          {/* DEDICATED MALICIOUS FILE & IMAGE SECURITY SCAN CARD */}
-          {imageScanResult && (
-            <div className="bg-white rounded-3xl p-6 border border-finova-border shadow-sm space-y-4">
+          {/* DEDICATED IMAGE SECURITY SCAN PANEL */}
+          {activePanel === 'IMAGE_SCAN' && imageScanResult && (
+            <div className="bg-white rounded-3xl p-6 border border-finova-border shadow-sm space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   {imageScanResult.antivirusStatus === 'MALICIOUS' ? (
-                    <ShieldX className="w-5 h-5 text-finova-danger" />
+                    <ShieldX className="w-6 h-6 text-finova-danger" />
                   ) : imageScanResult.antivirusStatus === 'CLEAN' ? (
-                    <ShieldCheck className="w-5 h-5 text-sage-600" />
+                    <ShieldCheck className="w-6 h-6 text-sage-600" />
                   ) : (
-                    <ShieldAlert className="w-5 h-5 text-amber-600" />
+                    <ShieldAlert className="w-6 h-6 text-amber-600" />
                   )}
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-finova-muted">
-                      Image Security Scan • {imageScanResult.scanId}
+                      Scan ID: {imageScanResult.scanId} • {imageScanResult.fileType} ({imageScanResult.fileSize} bytes)
                     </span>
                     <h2 className="text-base font-extrabold text-finova-text">
                       {imageScanResult.originalFilename}
                     </h2>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold border ${AV_STATUS_STYLES[imageScanResult.antivirusStatus] || AV_STATUS_STYLES.SCAN_FAILED}`}>
-                    AV: {imageScanResult.antivirusStatus}
-                  </span>
-                  <span className="px-3 py-1 rounded-full text-xs font-semibold bg-lavender-50 text-primary border border-lavender-200">
-                    Gemini AI: {imageScanResult.aiAnalysisStatus}
-                  </span>
-                </div>
+                <span className="text-[11px] text-finova-muted">
+                  {new Date(imageScanResult.scanTimestamp).toLocaleString()}
+                </span>
               </div>
 
-              {/* Metadata Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
-                <div className="p-2.5 rounded-xl bg-secondary-bg border border-finova-border">
-                  <span className="text-finova-muted block">File Type</span>
-                  <strong className="text-finova-text">{imageScanResult.fileType}</strong>
+              {/* Explicit Required Status & Risk Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-finova-muted block">
+                    ANTIVIRUS STATUS
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${AV_STATUS_STYLES[imageScanResult.antivirusStatus] || AV_STATUS_STYLES.SCAN_FAILED}`}>
+                      {imageScanResult.antivirusStatus}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-finova-muted block mt-1 truncate">
+                    Engine: {imageScanResult.scannerEngine || 'Unavailable'}
+                  </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-secondary-bg border border-finova-border">
-                  <span className="text-finova-muted block">File Size</span>
-                  <strong className="text-finova-text">
-                    {imageScanResult.fileSize} bytes ({Math.max(1, Math.round(imageScanResult.fileSize / 1024))} KB)
+
+                <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-finova-muted block">
+                    GEMINI AI STATUS
+                  </span>
+                  <strong className="text-finova-text block mt-1">{imageScanResult.aiAnalysisStatus}</strong>
+                  <span className="text-[10px] text-finova-muted block mt-1">
+                    {imageScanResult.aiScamAnalysis?.modelUsed || 'Visual Scam Engine'}
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-finova-muted block">
+                    FINAL SECURITY RESULT
+                  </span>
+                  <strong className="text-finova-text block mt-1">{imageScanResult.finalSecurityResult}</strong>
+                  <span className="text-[10px] text-finova-muted block mt-1">
+                    {imageScanResult.quarantined ? 'File Quarantined' : 'Isolation Not Triggered'}
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-finova-muted block">
+                    SCAM RISK SCORE
+                  </span>
+                  <strong className="text-sm font-black text-finova-text block mt-1">
+                    {formatScoreDisplay(imageScanResult)}
                   </strong>
                 </div>
-                <div className="p-2.5 rounded-xl bg-secondary-bg border border-finova-border">
-                  <span className="text-finova-muted block">Final Security Result</span>
-                  <strong className="text-finova-text">{imageScanResult.finalSecurityResult}</strong>
-                </div>
-                <div className="p-2.5 rounded-xl bg-secondary-bg border border-finova-border">
-                  <span className="text-finova-muted block">Scanner Engine</span>
-                  <strong className="text-finova-text truncate block">{imageScanResult.scannerEngine || 'ClamAV'}</strong>
+
+                <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border sm:col-span-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-finova-muted block">
+                    RISK LEVEL
+                  </span>
+                  <div className="mt-1">
+                    <span
+                      className={`inline-block px-3 py-1 rounded-full text-xs font-extrabold border ${
+                        imageScanResult.antivirusStatus === 'SCAN_FAILED'
+                          ? RISK_STYLES.UNKNOWN
+                          : RISK_STYLES[imageScanResult.riskCategory] || RISK_STYLES.UNKNOWN
+                      }`}
+                    >
+                      {formatRiskLevelLabel(imageScanResult)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Prominent Required Security Notice Banner */}
+              {/* Primary Security Status Banner */}
               <div
                 className={`p-4 rounded-2xl border text-xs leading-relaxed flex items-start gap-2.5 ${
                   imageScanResult.antivirusStatus === 'MALICIOUS'
                     ? 'bg-red-50 border-red-300 text-red-900 font-bold'
                     : imageScanResult.antivirusStatus === 'CLEAN'
-                    ? 'bg-sage-50 border-sage-200 text-sage-900'
+                    ? imageScanResult.aiAnalysisStatus === 'COMPLETED'
+                      ? 'bg-sage-50 border-sage-200 text-sage-900'
+                      : 'bg-amber-50 border-amber-300 text-amber-900 font-semibold'
                     : imageScanResult.antivirusStatus === 'SUSPICIOUS'
                     ? 'bg-orange-50 border-orange-300 text-orange-900 font-semibold'
-                    : 'bg-amber-50 border-amber-300 text-amber-900 font-semibold'
+                    : 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
                 }`}
               >
                 <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
@@ -423,11 +499,21 @@ export const ScamDetectorPage: React.FC = () => {
                   {imageScanResult.detectedThreat && (
                     <p className="mt-1 font-extrabold">Detected Threat / Anomaly: {imageScanResult.detectedThreat}</p>
                   )}
-                  {imageScanResult.quarantined && (
-                    <p className="mt-1 text-[11px] font-semibold">Quarantine Status: Payload isolated in private non-public quarantine vault.</p>
+                  {imageScanResult.antivirusStatus === 'SCAN_FAILED' && scannerHealth && !scannerHealth.daemonReachable && (
+                    <p className="mt-1 text-[11px] font-normal">{scannerHealth.message}</p>
                   )}
                 </div>
               </div>
+
+              {/* Required Scam Warning Banner when Financial Scam Detected */}
+              {imageScanResult.scamDetected && (
+                <div className="p-4 rounded-2xl bg-red-50 border border-red-300 text-xs text-red-900 font-bold flex items-start gap-2.5">
+                  <ShieldAlert className="w-4 h-4 flex-shrink-0 mt-0.5 text-finova-danger" />
+                  <span>
+                    WARNING: This advertisement contains suspicious financial claims. Do not transfer money or share personal banking information.
+                  </span>
+                </div>
+              )}
 
               {/* Structural Validation Details */}
               {imageScanResult.structuralChecks && (
@@ -442,56 +528,73 @@ export const ScamDetectorPage: React.FC = () => {
                     </strong>
                   </span>
                   <span>
-                    Re-encoded Safe Copy: <strong>{imageScanResult.structuralChecks.reEncodedSanitized ? 'Yes (EXIF stripped)' : 'No'}</strong>
+                    Sanitized Copy: <strong>{imageScanResult.structuralChecks.reEncodedSanitized ? 'Yes (EXIF stripped)' : 'No'}</strong>
                   </span>
                 </div>
               )}
 
-              {/* Gemini Visual Scam Analysis (Separate from Malware Scan) */}
+              {/* Gemini Visual Analysis Results (Separated Strictly from Antivirus) */}
               {imageScanResult.aiScamAnalysis && (
-                <div className="p-4 rounded-2xl border border-lavender-200 bg-lavender-50/40 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase text-primary">
-                        Gemini Visual Financial Scam Analysis ({imageScanResult.aiScamAnalysis.modelUsed})
-                      </span>
-                      <h3 className="text-sm font-extrabold text-finova-text">
-                        Scam Risk Score: {imageScanResult.aiScamAnalysis.riskScore} / 100
-                      </h3>
-                    </div>
-                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${RISK_STYLES[imageScanResult.aiScamAnalysis.riskCategory] || RISK_STYLES.LOW}`}>
-                      {imageScanResult.aiScamAnalysis.riskCategory}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-finova-text font-semibold">
-                    {imageScanResult.aiScamAnalysis.detectedSuspiciousContent}
-                  </p>
-                  <p className="text-xs text-finova-muted leading-relaxed">
-                    {imageScanResult.aiScamAnalysis.explanation}
-                  </p>
-
-                  {imageScanResult.aiScamAnalysis.warningSigns?.length > 0 && (
-                    <div>
-                      <p className="text-[11px] font-bold text-finova-text mb-1">Warning Signs</p>
-                      <ul className="list-disc pl-4 space-y-1 text-xs text-finova-text">
-                        {imageScanResult.aiScamAnalysis.warningSigns.map((w, i) => <li key={i}>{w}</li>)}
-                      </ul>
+                <div className="space-y-4">
+                  {imageScanResult.aiScamAnalysis.errorMessage && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                      <strong>AI ANALYSIS UNAVAILABLE:</strong> {imageScanResult.aiScamAnalysis.errorMessage}
                     </div>
                   )}
 
-                  {imageScanResult.aiScamAnalysis.recommendedActions?.length > 0 && (
-                    <div>
-                      <p className="text-[11px] font-bold text-finova-text mb-1">Recommended Actions</p>
-                      <ul className="space-y-1">
-                        {imageScanResult.aiScamAnalysis.recommendedActions.map((a, i) => (
-                          <li key={i} className="flex items-start gap-1.5 text-xs text-finova-text">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-sage-600 flex-shrink-0 mt-0.5" />
-                            <span>{a}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                  {imageScanResult.aiAnalysisStatus === 'COMPLETED' && (
+                    <>
+                      <div className="p-4 rounded-2xl bg-lavender-50/50 border border-lavender-200 space-y-1.5">
+                        <span className="text-[10px] font-extrabold uppercase text-primary">AI Visual Assessment</span>
+                        <p className="text-xs font-bold text-finova-text">
+                          {imageScanResult.aiScamAnalysis.detectedSuspiciousContent}
+                        </p>
+                        <p className="text-xs text-finova-muted leading-relaxed">
+                          {imageScanResult.aiScamAnalysis.explanation}
+                        </p>
+                      </div>
+
+                      <div>
+                        <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-finova-text mb-1.5">
+                          EXTRACTED TEXT
+                        </h3>
+                        <pre className="text-[11px] text-finova-muted bg-secondary-bg p-3 rounded-2xl border border-finova-border whitespace-pre-wrap max-h-32 overflow-y-auto font-sans">
+                          {imageScanResult.aiScamAnalysis.extractedText || 'No readable text detected inside image.'}
+                        </pre>
+                      </div>
+
+                      <div>
+                        <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-finova-text mb-1.5">
+                          DETECTED WARNING SIGNS ({imageScanResult.aiScamAnalysis.warningSigns?.length || 0})
+                        </h3>
+                        {imageScanResult.aiScamAnalysis.warningSigns?.length > 0 ? (
+                          <ul className="space-y-1.5">
+                            {imageScanResult.aiScamAnalysis.warningSigns.map((sign, i) => (
+                              <li key={i} className="p-2.5 rounded-xl bg-orange-50/60 border border-orange-200 text-xs text-finova-text flex items-start gap-2">
+                                <AlertTriangle className="w-3.5 h-3.5 text-orange-600 flex-shrink-0 mt-0.5" />
+                                <span>{sign}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-xs text-finova-muted">No financial scam warning signs extracted from visual content.</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-finova-text mb-1.5">
+                          RECOMMENDED ACTIONS
+                        </h3>
+                        <ul className="space-y-1.5">
+                          {(imageScanResult.aiScamAnalysis.recommendedActions || []).map((act, i) => (
+                            <li key={i} className="flex items-start gap-2 text-xs text-finova-text">
+                              <CheckCircle2 className="w-4 h-4 text-sage-600 flex-shrink-0 mt-0.5" />
+                              <span>{act}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -500,8 +603,8 @@ export const ScamDetectorPage: React.FC = () => {
             </div>
           )}
 
-          {/* EXISTING TEXT / DOCUMENT SCAM ASSESSMENT PANEL */}
-          {result ? (
+          {/* TEXT / DOCUMENT SCAM ASSESSMENT PANEL */}
+          {activePanel === 'TEXT_DOC_SCAN' && result && (
             <div className="bg-white rounded-3xl p-6 border border-finova-border shadow-sm space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
@@ -597,7 +700,9 @@ export const ScamDetectorPage: React.FC = () => {
                 </button>
               </div>
             </div>
-          ) : (
+          )}
+
+          {!imageScanResult && !result && (
             <div className="bg-white rounded-3xl p-10 border border-finova-border text-center text-xs text-finova-muted">
               Submit suspicious text or upload an image/document on the left to inspect security &amp; scam results.
             </div>
@@ -606,13 +711,16 @@ export const ScamDetectorPage: React.FC = () => {
           <div className="bg-white rounded-3xl p-6 border border-finova-border shadow-sm">
             <h3 className="text-sm font-bold text-finova-text mb-3 flex items-center gap-2">
               <History className="w-4 h-4 text-primary" />
-              <span>Scam Analysis History ({history.length})</span>
+              <span>Scam Text &amp; Document Analysis History ({history.length})</span>
             </h3>
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {history.map((item) => (
                 <button
                   key={item.id}
-                  onClick={() => setResult(item)}
+                  onClick={() => {
+                    setResult(item);
+                    setActivePanel('TEXT_DOC_SCAN');
+                  }}
                   className="w-full text-left p-3 rounded-2xl border border-finova-border hover:border-lavender-200 hover:bg-lavender-50/40 flex items-center justify-between gap-3 transition-colors"
                 >
                   <div className="min-w-0">

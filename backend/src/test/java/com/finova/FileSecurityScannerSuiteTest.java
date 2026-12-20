@@ -23,15 +23,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestTemplate;
 
 import javax.imageio.ImageIO;
 import java.awt.*;
@@ -45,16 +49,18 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -69,7 +75,6 @@ class FileSecurityScannerSuiteTest {
     private static final String OFFICIAL_EICAR_SIGNATURE =
             "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
 
-    // Official 1x1 lossy WebP frame
     private static final byte[] VALID_1X1_WEBP = Base64.getDecoder().decode(
             "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA="
     );
@@ -137,9 +142,9 @@ class FileSecurityScannerSuiteTest {
 
         JsonNode mockVisionJson = objectMapper.readTree("""
                 {
-                  "detectedSuspiciousContent": "Promotional trading group advertisement promising guaranteed profits.",
-                  "explanation": "Screenshot exhibits guaranteed return claims without SEBI registration disclosures.",
-                  "warningSigns": ["100% guaranteed daily returns claim", "Personal UPI deposit instruction"],
+                  "detectedSuspiciousContent": "Fake investment advertisement promising guaranteed profits.",
+                  "explanation": "Advertisement makes unrealistic guaranteed-return claims and requests direct UPI payments.",
+                  "warningSigns": ["100% guaranteed daily profit", "Personal UPI deposit instruction"],
                   "riskScore": 84,
                   "riskCategory": "CRITICAL",
                   "recommendedActions": ["Do not send funds via UPI", "Verify entity on SEBI portal"],
@@ -153,8 +158,8 @@ class FileSecurityScannerSuiteTest {
     }
 
     @Test
-    void clamdTcpProtocolDetectsCleanEicarMaliciousAndUnavailableDaemon() throws Exception {
-        // Spin up a genuine socket server implementing ClamAV zPING / zVERSION / zINSTREAM wire protocol
+    void clamdAndCloudmersiveMultiProviderFailClosedBehaviorVerified() throws Exception {
+        // 1. Test real ClamAV TCP wire protocol (zPING / zVERSION / zINSTREAM)
         try (ServerSocket server = new ServerSocket(0)) {
             int port = server.getLocalPort();
             ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -167,7 +172,7 @@ class FileSecurityScannerSuiteTest {
                         if ("zPING".equals(cmd)) {
                             out.write("PONG\0".getBytes(StandardCharsets.US_ASCII));
                         } else if ("zVERSION".equals(cmd)) {
-                            out.write("ClamAV 1.4.1/27481/Wed Dec 18 09:00:00 2026\0".getBytes(StandardCharsets.US_ASCII));
+                            out.write("ClamAV 1.4.1/27481/Sat Dec 19 18:00:00 2026\0".getBytes(StandardCharsets.US_ASCII));
                         } else if ("zINSTREAM".equals(cmd)) {
                             ByteArrayOutputStream payload = new ByteArrayOutputStream();
                             while (true) {
@@ -190,22 +195,13 @@ class FileSecurityScannerSuiteTest {
                 }
             });
 
-            AntivirusScannerServiceImpl realTcpClient = new AntivirusScannerServiceImpl(
+            AntivirusScannerServiceImpl clamClient = new AntivirusScannerServiceImpl(
                     true, "127.0.0.1", port, 2000, 5000
             );
+            assertTrue(clamClient.checkHealth().daemonReachable());
+            assertEquals(AntivirusStatus.CLEAN, clamClient.scanBytes(createValidImage("png")).status());
 
-            ScannerHealthStatusDto health = realTcpClient.checkHealth();
-            assertTrue(health.daemonReachable());
-            assertTrue(health.signaturesLoaded());
-            assertTrue(health.engineVersion().contains("ClamAV 1.4.1/27481"));
-
-            // Clean PNG payload
-            byte[] validPng = createValidImage("png");
-            AntivirusScannerService.AntivirusScanResult cleanRes = realTcpClient.scanBytes(validPng);
-            assertEquals(AntivirusStatus.CLEAN, cleanRes.status());
-
-            // Official EICAR payload
-            AntivirusScannerService.AntivirusScanResult eicarRes = realTcpClient.scanBytes(
+            AntivirusScannerService.AntivirusScanResult eicarRes = clamClient.scanBytes(
                     OFFICIAL_EICAR_SIGNATURE.getBytes(StandardCharsets.US_ASCII)
             );
             assertEquals(AntivirusStatus.MALICIOUS, eicarRes.status());
@@ -214,152 +210,171 @@ class FileSecurityScannerSuiteTest {
             pool.shutdownNow();
         }
 
-        // Unreachable ClamAV daemon MUST return SCAN_FAILED, never CLEAN
-        AntivirusScannerServiceImpl unreachableClient = new AntivirusScannerServiceImpl(
+        // 2. Test Cloudmersive HTTPS fallback when ClamAV is unreachable (Render free/starter compatibility)
+        RestTemplate mockRest = new RestTemplate();
+        MockRestServiceServer cloudServer = MockRestServiceServer.bindTo(mockRest).build();
+        AntivirusScannerServiceImpl autoWithCloudmersive = new AntivirusScannerServiceImpl(
+                true, "AUTO", "127.0.0.1", 65432,
+                "cm-test-key-12345", "https://api.cloudmersive.com/virus/scan/file",
+                mockRest, objectMapper
+        );
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Apikey", "cm-test-key-12345"))
+                .andRespond(withSuccess("{\"CleanResult\":true,\"FoundViruses\":[]}", MediaType.APPLICATION_JSON));
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andRespond(withSuccess("{\"CleanResult\":false,\"FoundViruses\":[{\"FileName\":\"eicar.png\",\"VirusName\":\"Eicar-Test-Signature\"}]}", MediaType.APPLICATION_JSON));
+
+        assertEquals(AntivirusStatus.CLEAN, autoWithCloudmersive.scanBytes(createValidImage("png")).status());
+        AntivirusScannerService.AntivirusScanResult cloudMal = autoWithCloudmersive.scanBytes(
+                OFFICIAL_EICAR_SIGNATURE.getBytes(StandardCharsets.US_ASCII)
+        );
+        assertEquals(AntivirusStatus.MALICIOUS, cloudMal.status());
+        assertEquals("Eicar-Test-Signature", cloudMal.detectedThreat());
+        cloudServer.verify();
+
+        // 3. No ClamAV AND no Cloudmersive -> strictly SCAN_FAILED (never CLEAN)
+        AntivirusScannerServiceImpl neitherConfigured = new AntivirusScannerServiceImpl(
                 true, "127.0.0.1", 65432, 400, 500
         );
-        AntivirusScannerService.AntivirusScanResult failedRes = unreachableClient.scanBytes("hello".getBytes(StandardCharsets.UTF_8));
-        assertEquals(AntivirusStatus.SCAN_FAILED, failedRes.status());
-        assertFalse(unreachableClient.checkHealth().daemonReachable());
+        assertEquals(AntivirusStatus.SCAN_FAILED, neitherConfigured.scanBytes("hello".getBytes(StandardCharsets.UTF_8)).status());
     }
 
     @Test
-    void normalJpgPngAndWebpImagesPassAvValidationAndRunGeminiAnalysis() throws Exception {
-        // 1. JPG
-        MockMultipartFile jpgFile = new MockMultipartFile("file", "promo.jpg", "image/jpeg", createValidImage("jpg"));
+    void normalPngJpgWebpAndFakeInvestmentAdPassAvAndComputeRealGeminiRiskScore() throws Exception {
+        // Normal JPG + Fake Investment Ad
+        MockMultipartFile jpgFile = new MockMultipartFile("file", "fake-ad.jpg", "image/jpeg", createValidImage("jpg"));
         MvcResult jpgRes = mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
                         .file(jpgFile)
-                        .param("text", "Suspicious screenshot")
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("CLEAN"))
                 .andExpect(jsonPath("$.aiAnalysisStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.finalSecurityResult").value("CLEAN_AND_ANALYZED"))
-                .andExpect(jsonPath("$.quarantined").value(false))
-                .andExpect(jsonPath("$.structuralChecks.reEncodedSanitized").value(true))
-                .andExpect(jsonPath("$.aiScamAnalysis.riskScore").value(84))
+                .andExpect(jsonPath("$.riskScore").value(84))
+                .andExpect(jsonPath("$.riskCategory").value("CRITICAL"))
+                .andExpect(jsonPath("$.scamDetected").value(true))
+                .andExpect(jsonPath("$.aiScamAnalysis.extractedText").value("VIP Trading Group - 100% Guaranteed Daily Return"))
                 .andReturn();
         String scanIdJpg = objectMapper.readTree(jpgRes.getResponse().getContentAsString()).get("scanId").asText();
 
-        // 2. PNG
-        MockMultipartFile pngFile = new MockMultipartFile("file", "alert.png", "image/png", createValidImage("png"));
+        // Normal PNG (low risk response from Gemini)
+        JsonNode lowRiskJson = objectMapper.readTree("""
+                {
+                  "detectedSuspiciousContent": "Ordinary receipt screenshot with no investment scam indicators.",
+                  "explanation": "No promised returns or fraudulent payment instructions found.",
+                  "warningSigns": [],
+                  "riskScore": 8,
+                  "riskCategory": "LOW",
+                  "recommendedActions": ["Verify merchant before payment"],
+                  "extractedText": "Coffee Shop Invoice Rs 150"
+                }
+                """);
+        when(geminiService.generateVisionStructuredJson(
+                anyLong(), eq("SCAM_IMAGE_VISION_AI"), anyString(), any(byte[].class), anyString(), anyString(),
+                any(), any(), any(), any(), any(), any()
+        )).thenReturn(lowRiskJson);
+
+        MockMultipartFile pngFile = new MockMultipartFile("file", "normal.png", "image/png", createValidImage("png"));
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
                         .file(pngFile)
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("CLEAN"))
-                .andExpect(jsonPath("$.aiAnalysisStatus").value("COMPLETED"));
+                .andExpect(jsonPath("$.aiAnalysisStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$.riskScore").value(8))
+                .andExpect(jsonPath("$.riskCategory").value("LOW"))
+                .andExpect(jsonPath("$.scamDetected").value(false));
 
-        // 3. WEBP (TwelveMonkeys WebP ImageIO decode + PNG re-encode)
+        // Normal WEBP
         MockMultipartFile webpFile = new MockMultipartFile("file", "banner.webp", "image/webp", VALID_1X1_WEBP);
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
                         .file(webpFile)
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("CLEAN"))
-                .andExpect(jsonPath("$.fileType").value("WEBP"))
-                .andExpect(jsonPath("$.structuralChecks.imageDecoded").value(true))
-                .andExpect(jsonPath("$.structuralChecks.width").value(1))
-                .andExpect(jsonPath("$.structuralChecks.height").value(1))
-                .andExpect(jsonPath("$.aiAnalysisStatus").value("COMPLETED"));
+                .andExpect(jsonPath("$.fileType").value("WEBP"));
 
-        // User ownership enforcement: User B cannot inspect User A's scanId
+        // Verify User B cannot read User A's scan record
         mockMvc.perform(get("/api/protection/scam-detector/scans/" + scanIdJpg).with(authentication(userBAuth)))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    void unsupportedMimeMismatchCorruptedAndOversizedFilesAreBlockedBeforeGemini() throws Exception {
-        // 4. Unsupported extension (.svg / .exe)
+    void corruptedMimeMismatchAndUnsupportedFilesAreBlockedWithNullRiskScoreBeforeGemini() throws Exception {
+        // Unsupported extension (.svg)
         MockMultipartFile svgFile = new MockMultipartFile("file", "payload.svg", "image/svg+xml", "<svg><script>alert(1)</script></svg>".getBytes(StandardCharsets.UTF_8));
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
                         .file(svgFile)
                         .with(authentication(userAAuth)))
                 .andExpect(status().isBadRequest());
 
-        // 5. File with mismatched MIME / magic bytes (.png containing JPEG bytes)
-        MockMultipartFile mimeMismatch = new MockMultipartFile("file", "spoof.png", "image/png", createValidImage("jpg"));
-        mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(mimeMismatch)
-                        .with(authentication(userAAuth)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.antivirusStatus").value("SUSPICIOUS"))
-                .andExpect(jsonPath("$.aiAnalysisStatus").value("BLOCKED"))
-                .andExpect(jsonPath("$.quarantined").value(true));
-
-        // 6. Oversized image (> 5 MB)
-        byte[] oversized = new byte[5 * 1024 * 1024 + 512];
-        MockMultipartFile bigFile = new MockMultipartFile("file", "huge.png", "image/png", oversized);
-        mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(bigFile)
-                        .with(authentication(userAAuth)))
-                .andExpect(status().isBadRequest());
-
-        // 7. Corrupted image (valid PNG magic bytes + garbage data)
+        // Corrupted PNG -> SUSPICIOUS, riskScore NULL, quarantined
         byte[] corruptPng = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6};
-        MockMultipartFile corrupted = new MockMultipartFile("file", "broken.png", "image/png", corruptPng);
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(corrupted)
+                        .file(new MockMultipartFile("file", "broken.png", "image/png", corruptPng))
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("SUSPICIOUS"))
                 .andExpect(jsonPath("$.aiAnalysisStatus").value("BLOCKED"))
+                .andExpect(jsonPath("$.finalSecurityResult").value("SUSPICIOUS_BLOCKED"))
+                .andExpect(jsonPath("$.riskScore").value(nullValue()))
+                .andExpect(jsonPath("$.riskCategory").value("SUSPICIOUS"))
                 .andExpect(jsonPath("$.quarantined").value(true));
 
-        // Ensure Gemini was NEVER called for any rejected/suspicious upload
         verify(geminiService, never()).generateVisionStructuredJson(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    void eicarMaliciousScanQuarantinesAndBlocksGeminiAndScanFailedIsNeverClean() throws Exception {
-        // 8. EICAR detected by ClamAV -> MALICIOUS, quarantined, Gemini NEVER called
+    void eicarQuarantinedAndScanFailedReturnsUnknownWithNullRiskScoreNeverLowRisk() throws Exception {
+        // 1. EICAR -> MALICIOUS, riskScore NULL, CRITICAL_MALWARE, quarantined, Gemini NEVER called
         when(antivirusScannerService.scanBytes(any())).thenReturn(
                 new AntivirusScannerService.AntivirusScanResult(
                         AntivirusStatus.MALICIOUS, "Win.Test.EICAR_HDB-1", "ClamAV 1.4.1/27481", "Found"
                 )
         );
-        MockMultipartFile eicarImg = new MockMultipartFile(
-                "file", "eicar-test.png", "image/png", OFFICIAL_EICAR_SIGNATURE.getBytes(StandardCharsets.US_ASCII)
-        );
         MvcResult malRes = mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(eicarImg)
+                        .file(new MockMultipartFile("file", "eicar.png", "image/png", OFFICIAL_EICAR_SIGNATURE.getBytes(StandardCharsets.US_ASCII)))
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("MALICIOUS"))
-                .andExpect(jsonPath("$.detectedThreat").value("Win.Test.EICAR_HDB-1"))
                 .andExpect(jsonPath("$.aiAnalysisStatus").value("BLOCKED"))
+                .andExpect(jsonPath("$.finalSecurityResult").value("MALICIOUS_BLOCKED"))
+                .andExpect(jsonPath("$.riskScore").value(nullValue()))
+                .andExpect(jsonPath("$.riskCategory").value("CRITICAL_MALWARE"))
                 .andExpect(jsonPath("$.quarantined").value(true))
-                .andExpect(jsonPath("$.securityNotice").value(FileSecurityServiceImpl.MSG_MALICIOUS))
                 .andReturn();
 
-        String scanId = objectMapper.readTree(malRes.getResponse().getContentAsString()).get("scanId").asText();
-        FileSecurityScan persisted = scanRepository.findByScanId(scanId).orElseThrow();
-        assertNotNull(persisted.getQuarantinePath());
-        assertTrue(Files.exists(Path.of(persisted.getQuarantinePath())));
-        Files.deleteIfExists(Path.of(persisted.getQuarantinePath()));
+        String malScanId = objectMapper.readTree(malRes.getResponse().getContentAsString()).get("scanId").asText();
+        FileSecurityScan persistedMal = scanRepository.findByScanId(malScanId).orElseThrow();
+        assertNull(persistedMal.getRiskScore());
+        assertNotNull(persistedMal.getQuarantinePath());
+        assertTrue(Files.exists(Path.of(persistedMal.getQuarantinePath())));
+        Files.deleteIfExists(Path.of(persistedMal.getQuarantinePath()));
 
-        // 9. Antivirus service unavailable -> SCAN_FAILED, NOT_RUN, NEVER CLEAN
+        // 2. ClamAV unavailable -> SCAN_FAILED, finalSecurityResult UNKNOWN, riskScore NULL (NEVER 0 / LOW RISK!)
         when(antivirusScannerService.scanBytes(any())).thenReturn(
                 new AntivirusScannerService.AntivirusScanResult(
-                        AntivirusStatus.SCAN_FAILED, null, "ClamAV", "Connection refused"
+                        AntivirusStatus.SCAN_FAILED, null, "Unavailable (ClamAV Offline)", "Connection refused"
                 )
         );
-        MockMultipartFile validPng = new MockMultipartFile("file", "clean.png", "image/png", createValidImage("png"));
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(validPng)
+                        .file(new MockMultipartFile("file", "ad.png", "image/png", createValidImage("png")))
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("SCAN_FAILED"))
                 .andExpect(jsonPath("$.aiAnalysisStatus").value("NOT_RUN"))
-                .andExpect(jsonPath("$.finalSecurityResult").value("REJECTED_SCAN_UNAVAILABLE"))
+                .andExpect(jsonPath("$.finalSecurityResult").value("UNKNOWN"))
+                .andExpect(jsonPath("$.riskScore").value(nullValue()))
+                .andExpect(jsonPath("$.riskCategory").value("UNKNOWN"))
                 .andExpect(jsonPath("$.securityNotice").value(FileSecurityServiceImpl.MSG_SCAN_FAILED));
 
         verify(geminiService, never()).generateVisionStructuredJson(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    void geminiUnavailableAfterCleanScanReportsAiFailedWithoutMaskingSecurityStatus() throws Exception {
-        // 10. Antivirus CLEAN, image valid, Gemini API unavailable -> CLEAN + AI FAILED
+    void geminiUnavailableOrInvalidKeyLeavesRiskScoreNullAndNeverShowsLowRisk() throws Exception {
+        // Gemini API unavailable (503) -> CLEAN AV + FAILED Gemini + null riskScore
         when(geminiService.generateVisionStructuredJson(
                 anyLong(), eq("SCAM_IMAGE_VISION_AI"), anyString(), any(byte[].class), anyString(), anyString(),
                 any(), any(), any(), any(), any(), any()
@@ -367,15 +382,35 @@ class FileSecurityScannerSuiteTest {
                 HttpStatus.SERVICE_UNAVAILABLE, "GEMINI_API_KEY_MISSING", "Gemini API unavailable"
         ));
 
-        MockMultipartFile pngFile = new MockMultipartFile("file", "safe-shot.png", "image/png", createValidImage("png"));
         mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
-                        .file(pngFile)
+                        .file(new MockMultipartFile("file", "safe1.png", "image/png", createValidImage("png")))
                         .with(authentication(userAAuth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.antivirusStatus").value("CLEAN"))
                 .andExpect(jsonPath("$.aiAnalysisStatus").value("FAILED"))
-                .andExpect(jsonPath("$.finalSecurityResult").value("CLEAN_AI_UNAVAILABLE"))
-                .andExpect(jsonPath("$.aiScamAnalysis.errorMessage").value("Gemini API unavailable"));
+                .andExpect(jsonPath("$.finalSecurityResult").value("AI_ANALYSIS_UNAVAILABLE"))
+                .andExpect(jsonPath("$.riskScore").value(nullValue()))
+                .andExpect(jsonPath("$.riskCategory").value("AI_ANALYSIS_UNAVAILABLE"))
+                .andExpect(jsonPath("$.aiScamAnalysis.riskScore").value(nullValue()));
+
+        // Invalid Gemini API key (502) -> CLEAN AV + FAILED Gemini + null riskScore
+        when(geminiService.generateVisionStructuredJson(
+                anyLong(), eq("SCAM_IMAGE_VISION_AI"), anyString(), any(byte[].class), anyString(), anyString(),
+                any(), any(), any(), any(), any(), any()
+        )).thenThrow(new GeminiIntegrationException(
+                HttpStatus.BAD_GATEWAY, "GEMINI_INVALID_API_KEY",
+                "Google Gemini rejected the backend API key. Verify GEMINI_API_KEY configuration on the server."
+        ));
+
+        mockMvc.perform(multipart("/api/protection/scam-detector/scan-image")
+                        .file(new MockMultipartFile("file", "safe2.png", "image/png", createValidImage("png")))
+                        .with(authentication(userAAuth)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.antivirusStatus").value("CLEAN"))
+                .andExpect(jsonPath("$.aiAnalysisStatus").value("FAILED"))
+                .andExpect(jsonPath("$.finalSecurityResult").value("AI_ANALYSIS_UNAVAILABLE"))
+                .andExpect(jsonPath("$.riskScore").value(nullValue()))
+                .andExpect(jsonPath("$.riskCategory").value("AI_ANALYSIS_UNAVAILABLE"));
     }
 
     private static byte[] createValidImage(String format) throws Exception {

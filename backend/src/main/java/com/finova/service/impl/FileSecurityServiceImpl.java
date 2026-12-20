@@ -40,7 +40,9 @@ public class FileSecurityServiceImpl implements FileSecurityService {
     public static final String MSG_SUSPICIOUS =
             "SECURITY WARNING: Unusual structural characteristics or embedded payloads were detected. Processing has been blocked and the file was isolated for safety.";
     public static final String MSG_SCAN_FAILED =
-            "Security scan could not be completed. The file has not been approved for processing.";
+            "Security scan could not be completed. This file has not been verified as safe. Do not open or share it until the scan is completed.";
+    public static final String MSG_AI_UNAVAILABLE =
+            "Antivirus scan passed, but Gemini AI content analysis could not be completed. No scam risk score was generated.";
     private static final String SAFETY_DISCLAIMER =
             "A clean antivirus scan means no known malware signatures matched at scan time; it does not guarantee absolute safety. AI scam indicators are informational and do not prove fraud.";
 
@@ -144,6 +146,9 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 scan.setScannerEngine(avResult.scannerEngine());
                 scan.setAiAnalysisStatus(AiAnalysisStatus.BLOCKED.name());
                 scan.setQuarantinePath(quarantinePath);
+                scan.setRiskScore(null);
+                scan.setRiskCategory("CRITICAL_MALWARE");
+                scan.setFinalSecurityResult("MALICIOUS_BLOCKED");
                 scan.setFindingsJson(writeJsonSafe(Map.of(
                         "securityNotice", MSG_MALICIOUS,
                         "detectedThreat", avResult.detectedThreat() != null ? avResult.detectedThreat() : "Malware.Signature"
@@ -164,7 +169,10 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                         avResult.detectedThreat(),
                         avResult.scannerEngine(),
                         AiAnalysisStatus.BLOCKED.name(),
-                        "BLOCKED_MALICIOUS",
+                        "MALICIOUS_BLOCKED",
+                        null,
+                        "CRITICAL_MALWARE",
+                        false,
                         MSG_MALICIOUS,
                         SAFETY_DISCLAIMER,
                         true,
@@ -181,9 +189,12 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 scan.setAntivirusStatus(AntivirusStatus.SCAN_FAILED.name());
                 scan.setScannerEngine(avResult.scannerEngine());
                 scan.setAiAnalysisStatus(AiAnalysisStatus.NOT_RUN.name());
+                scan.setRiskScore(null);
+                scan.setRiskCategory("UNKNOWN");
+                scan.setFinalSecurityResult("UNKNOWN");
                 scan.setFindingsJson(writeJsonSafe(Map.of(
                         "securityNotice", MSG_SCAN_FAILED,
-                        "detail", avResult.detailMessage()
+                        "detail", avResult.detailMessage() != null ? avResult.detailMessage() : "Antivirus engine unavailable"
                 )));
                 scan = scanRepository.save(scan);
 
@@ -199,7 +210,10 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                         null,
                         avResult.scannerEngine(),
                         AiAnalysisStatus.NOT_RUN.name(),
-                        "REJECTED_SCAN_UNAVAILABLE",
+                        "UNKNOWN",
+                        null,
+                        "UNKNOWN",
+                        false,
                         MSG_SCAN_FAILED,
                         SAFETY_DISCLAIMER,
                         false,
@@ -228,6 +242,9 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 scan.setScannerEngine(avResult.scannerEngine());
                 scan.setAiAnalysisStatus(AiAnalysisStatus.BLOCKED.name());
                 scan.setQuarantinePath(quarantinePath);
+                scan.setRiskScore(null);
+                scan.setRiskCategory("SUSPICIOUS");
+                scan.setFinalSecurityResult("SUSPICIOUS_BLOCKED");
                 scan.setFindingsJson(writeJsonSafe(Map.of(
                         "securityNotice", MSG_SUSPICIOUS,
                         "structuralChecks", validation.summary(),
@@ -247,7 +264,10 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                         validation.failureReason(),
                         avResult.scannerEngine(),
                         AiAnalysisStatus.BLOCKED.name(),
-                        "BLOCKED_SUSPICIOUS",
+                        "SUSPICIOUS_BLOCKED",
+                        null,
+                        "SUSPICIOUS",
+                        false,
                         MSG_SUSPICIOUS,
                         SAFETY_DISCLAIMER,
                         true,
@@ -258,7 +278,7 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 );
             }
 
-            // STEP 3: Gemini Vision Scam Analysis ONLY on clean re-encoded PNG bytes
+            // STEP 3: Gemini Vision Scam Analysis ONLY on clean sanitized bytes
             GeminiImageScamResultDto aiResult = scamImageAnalysisService.analyzeVerifiedSafeImage(
                     userId,
                     validation.sanitizedBytes(),
@@ -266,8 +286,19 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                     optionalText
             );
 
+            boolean aiCompleted = AiAnalysisStatus.COMPLETED.name().equals(aiResult.aiAnalysisStatus());
+            Integer nullableRiskScore = aiCompleted ? aiResult.riskScore() : null;
+            String effectiveRiskCategory = aiCompleted ? aiResult.riskCategory() : "AI_ANALYSIS_UNAVAILABLE";
+            String finalResult = aiCompleted ? "CLEAN_AND_ANALYZED" : "AI_ANALYSIS_UNAVAILABLE";
+            String effectiveNotice = aiCompleted ? MSG_CLEAN : MSG_AI_UNAVAILABLE;
+
+            boolean scamDetected = aiCompleted && nullableRiskScore != null
+                    && (nullableRiskScore >= 40
+                    || "HIGH".equals(effectiveRiskCategory)
+                    || "CRITICAL".equals(effectiveRiskCategory));
+
             ScamAnalysis linkedScamAnalysis = null;
-            if (AiAnalysisStatus.COMPLETED.name().equals(aiResult.aiAnalysisStatus())) {
+            if (aiCompleted) {
                 linkedScamAnalysis = persistLinkedScamAnalysis(user, optionalText, aiResult);
             }
 
@@ -279,19 +310,18 @@ public class FileSecurityServiceImpl implements FileSecurityService {
             scan.setScannerEngine(avResult.scannerEngine());
             scan.setAiAnalysisStatus(aiResult.aiAnalysisStatus());
             scan.setScamAnalysis(linkedScamAnalysis);
+            scan.setRiskScore(nullableRiskScore);
+            scan.setRiskCategory(effectiveRiskCategory);
+            scan.setFinalSecurityResult(finalResult);
             scan.setFindingsJson(writeJsonSafe(Map.of(
-                    "securityNotice", MSG_CLEAN,
+                    "securityNotice", effectiveNotice,
                     "structuralChecks", validation.summary(),
                     "aiScamAnalysis", aiResult
             )));
             scan = scanRepository.save(scan);
 
-            recordAudit(user, "CLEAN", aiResult.riskScore(),
-                    "Clean AV + Validated " + validation.canonicalFormat() + " + Gemini " + aiResult.aiAnalysisStatus());
-
-            String finalResult = AiAnalysisStatus.COMPLETED.name().equals(aiResult.aiAnalysisStatus())
-                    ? "CLEAN_AND_ANALYZED"
-                    : "CLEAN_AI_UNAVAILABLE";
+            recordAudit(user, "CLEAN", nullableRiskScore != null ? nullableRiskScore : 0,
+                    "AV CLEAN (" + validation.canonicalFormat() + ") + Gemini " + aiResult.aiAnalysisStatus());
 
             return new SecureImageScanResponse(
                     scan.getScanId(),
@@ -304,7 +334,10 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                     avResult.scannerEngine(),
                     aiResult.aiAnalysisStatus(),
                     finalResult,
-                    MSG_CLEAN,
+                    nullableRiskScore,
+                    effectiveRiskCategory,
+                    scamDetected,
+                    effectiveNotice,
                     SAFETY_DISCLAIMER,
                     false,
                     validation.summary(),
@@ -338,13 +371,14 @@ public class FileSecurityServiceImpl implements FileSecurityService {
     }
 
     private ScamAnalysis persistLinkedScamAnalysis(User user, String optionalText, GeminiImageScamResultDto aiResult) {
+        int score = aiResult.riskScore() != null ? aiResult.riskScore() : 0;
         ScamAnalysis sa = new ScamAnalysis();
         sa.setUser(user);
         sa.setInputType("IMAGE");
         sa.setSubmittedText(optionalText);
         sa.setExtractedText(aiResult.extractedText());
-        sa.setRiskScore(aiResult.riskScore());
-        sa.setRiskCategory(aiResult.riskCategory());
+        sa.setRiskScore(score);
+        sa.setRiskCategory(aiResult.riskCategory() != null ? aiResult.riskCategory() : "LOW");
         sa.setConfidenceScore(85);
         sa.setInsufficientInformation(false);
         sa.setSummary(aiResult.explanation() != null && !aiResult.explanation().isBlank()
@@ -359,7 +393,7 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 ScamEvidence ev = new ScamEvidence();
                 ev.setScamAnalysis(sa);
                 ev.setIndicatorType("VISUAL_SCAM_INDICATOR");
-                ev.setSeverity(aiResult.riskCategory());
+                ev.setSeverity(sa.getRiskCategory());
                 ev.setMatchedExcerpt("");
                 ev.setExplanation(sign);
                 ev.setIsVerifiedFact(false);
@@ -372,12 +406,6 @@ public class FileSecurityServiceImpl implements FileSecurityService {
     private SecureImageScanResponse toSummaryResponse(FileSecurityScan scan) {
         StructuralCheckSummaryDto structural = null;
         GeminiImageScamResultDto aiResult = null;
-        String notice = switch (scan.getAntivirusStatus()) {
-            case "MALICIOUS" -> MSG_MALICIOUS;
-            case "SUSPICIOUS" -> MSG_SUSPICIOUS;
-            case "SCAN_FAILED" -> MSG_SCAN_FAILED;
-            default -> MSG_CLEAN;
-        };
 
         if (scan.getFindingsJson() != null && !scan.getFindingsJson().isBlank()) {
             try {
@@ -392,12 +420,44 @@ public class FileSecurityServiceImpl implements FileSecurityService {
             }
         }
 
-        String finalResult = switch (scan.getAntivirusStatus()) {
-            case "MALICIOUS" -> "BLOCKED_MALICIOUS";
-            case "SUSPICIOUS" -> "BLOCKED_SUSPICIOUS";
-            case "SCAN_FAILED" -> "REJECTED_SCAN_UNAVAILABLE";
-            default -> "COMPLETED".equals(scan.getAiAnalysisStatus()) ? "CLEAN_AND_ANALYZED" : "CLEAN_AI_UNAVAILABLE";
+        boolean aiCompleted = "COMPLETED".equals(scan.getAiAnalysisStatus());
+        Integer riskScore = scan.getRiskScore();
+        if (riskScore == null && aiCompleted && aiResult != null) {
+            riskScore = aiResult.riskScore();
+        }
+        if (!aiCompleted) {
+            riskScore = null;
+        }
+
+        String riskCategory = scan.getRiskCategory();
+        if (riskCategory == null || riskCategory.isBlank()) {
+            riskCategory = switch (scan.getAntivirusStatus()) {
+                case "MALICIOUS" -> "CRITICAL_MALWARE";
+                case "SUSPICIOUS" -> "SUSPICIOUS";
+                case "SCAN_FAILED" -> "UNKNOWN";
+                default -> aiCompleted && aiResult != null ? aiResult.riskCategory() : "AI_ANALYSIS_UNAVAILABLE";
+            };
+        }
+
+        String finalResult = scan.getFinalSecurityResult();
+        if (finalResult == null || finalResult.isBlank()) {
+            finalResult = switch (scan.getAntivirusStatus()) {
+                case "MALICIOUS" -> "MALICIOUS_BLOCKED";
+                case "SUSPICIOUS" -> "SUSPICIOUS_BLOCKED";
+                case "SCAN_FAILED" -> "UNKNOWN";
+                default -> aiCompleted ? "CLEAN_AND_ANALYZED" : "AI_ANALYSIS_UNAVAILABLE";
+            };
+        }
+
+        String notice = switch (scan.getAntivirusStatus()) {
+            case "MALICIOUS" -> MSG_MALICIOUS;
+            case "SUSPICIOUS" -> MSG_SUSPICIOUS;
+            case "SCAN_FAILED" -> MSG_SCAN_FAILED;
+            default -> aiCompleted ? MSG_CLEAN : MSG_AI_UNAVAILABLE;
         };
+
+        boolean scamDetected = aiCompleted && riskScore != null
+                && (riskScore >= 40 || "HIGH".equals(riskCategory) || "CRITICAL".equals(riskCategory));
 
         return new SecureImageScanResponse(
                 scan.getScanId(),
@@ -410,6 +470,9 @@ public class FileSecurityServiceImpl implements FileSecurityService {
                 scan.getScannerEngine(),
                 scan.getAiAnalysisStatus(),
                 finalResult,
+                riskScore,
+                riskCategory,
+                scamDetected,
                 notice,
                 SAFETY_DISCLAIMER,
                 scan.getQuarantinePath() != null && !scan.getQuarantinePath().isBlank(),
@@ -471,7 +534,7 @@ public class FileSecurityServiceImpl implements FileSecurityService {
             AiAssessmentAudit audit = new AiAssessmentAudit();
             audit.setUser(user);
             audit.setModuleName("FILE_SECURITY_SCANNER");
-            audit.setEngineMode("CLAMAV_AND_IMAGEIO");
+            audit.setEngineMode("ANTIVIRUS_AND_IMAGEIO");
             audit.setEstimatedTokens(0);
             audit.setConfidenceScore(score);
             audit.setInsufficientInformation("SCAN_FAILED".equals(status));

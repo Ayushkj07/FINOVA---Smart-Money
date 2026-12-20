@@ -64,6 +64,15 @@ public class FileSecurityScan {
     @JoinColumn(name = "scam_analysis_id")
     private ScamAnalysis scamAnalysis;
 
+    @Column(name = "risk_score")
+    private Integer riskScore;
+
+    @Column(name = "risk_category", length = 40)
+    private String riskCategory;
+
+    @Column(name = "final_security_result", length = 50)
+    private String finalSecurityResult;
+
     @Column(name = "scan_timestamp", nullable = false, updatable = false)
     private Instant scanTimestamp = Instant.now();
 
@@ -109,6 +118,12 @@ public class FileSecurityScan {
     public void setFindingsJson(String findingsJson) { this.findingsJson = findingsJson; }
     public ScamAnalysis getScamAnalysis() { return scamAnalysis; }
     public void setScamAnalysis(ScamAnalysis scamAnalysis) { this.scamAnalysis = scamAnalysis; }
+    public Integer getRiskScore() { return riskScore; }
+    public void setRiskScore(Integer riskScore) { this.riskScore = riskScore; }
+    public String getRiskCategory() { return riskCategory; }
+    public void setRiskCategory(String riskCategory) { this.riskCategory = riskCategory; }
+    public String getFinalSecurityResult() { return finalSecurityResult; }
+    public void setFinalSecurityResult(String finalSecurityResult) { this.finalSecurityResult = finalSecurityResult; }
     public Instant getScanTimestamp() { return scanTimestamp; }
     public void setScanTimestamp(Instant scanTimestamp) { this.scanTimestamp = scanTimestamp; }
     public Instant getUpdatedAt() { return updatedAt; }

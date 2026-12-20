@@ -630,7 +630,7 @@ export interface GeminiImageScamResult {
   detectedSuspiciousContent: string;
   explanation: string;
   warningSigns: string[];
-  riskScore: number;
+  riskScore: number | null;
   riskCategory: string;
   recommendedActions: string[];
   extractedText: string;
@@ -649,6 +649,9 @@ export interface SecureImageScanResponse {
   scannerEngine?: string;
   aiAnalysisStatus: 'COMPLETED' | 'BLOCKED' | 'FAILED' | 'NOT_RUN';
   finalSecurityResult: string;
+  riskScore: number | null;
+  riskCategory: string;
+  scamDetected: boolean;
   securityNotice: string;
   safetyDisclaimer: string;
   quarantined: boolean;

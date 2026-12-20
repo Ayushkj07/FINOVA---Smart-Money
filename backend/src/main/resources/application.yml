@@ -72,10 +72,13 @@ app:
   security:
     scanner:
       enabled: ${CLAMAV_ENABLED:true}
+      provider: ${ANTIVIRUS_PROVIDER:AUTO}
       host: ${CLAMAV_HOST:localhost}
       port: ${CLAMAV_PORT:3310}
       connect-timeout-ms: ${CLAMAV_CONNECT_TIMEOUT_MS:5000}
       read-timeout-ms: ${CLAMAV_READ_TIMEOUT_MS:15000}
+      cloudmersive-api-key: ${CLOUDMERSIVE_API_KEY:}
+      cloudmersive-url: ${CLOUDMERSIVE_SCAN_URL:https://api.cloudmersive.com/virus/scan/file}
       quarantine-dir: ${QUARANTINE_DIR:./quarantine}
       temp-dir: ${SCAN_TEMP_DIR:./scan-temp}
       max-image-bytes: ${MAX_IMAGE_SCAN_BYTES:5242880}

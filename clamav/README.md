@@ -13,13 +13,25 @@ Services started:
 - `clamav`: Official `clamav/clamav:stable` container running `clamd` (TCP port `3310`) and `freshclam`
 - `backend`: FINOVA backend configured with `CLAMAV_HOST=clamav`, `CLAMAV_PORT=3310`
 
-## 2. Render Production Deployment (Isolated Private Service)
+## 2. Render Production Deployment Options
 
-Because Render standard web containers do not ship `clamd` or share root capabilities with arbitrary binaries:
-1. Create a **Private Service** on Render using **Docker** pointing to Root Directory `clamav/` (which builds from [Dockerfile](./Dockerfile)).
-2. Attach a persistent disk mounted at `/var/lib/clamav` (minimum 2 GB) so signature databases (`main.cvd`, `daily.cvd`, `bytecode.cvd`) persist across restarts and `freshclam` avoids re-downloading the full database.
-3. Configure at least 2 GB RAM on the `clamav` Private Service (`clamd` signature loading requires ~1.2–1.6 GB RAM).
-4. Record the internal Render Private Service hostname (e.g., `finova-clamav`) and port `3310`.
+Why `SCAN_FAILED` occurs on a single-container Render web service:
+1. `backend/Dockerfile` runs only OpenJDK 21 (`eclipse-temurin:21-jre`) and does not include `clamd` inside the API container.
+2. ClamAV's virus signature database (`main.cvd` / `daily.cvd` / `bytecode.cvd`) requires ~1.2–1.6 GB RAM on startup, which would exceed Render Free/Starter 512 MB web container limits.
+
+You have **two supported Render configurations**:
+
+### Option A — Isolated ClamAV Private Service (`render.yaml`, Recommended for Paid Plans)
+Use the included root `render.yaml` Blueprint:
+1. Deploy `finova-clamav` as a Docker Private Service (`rootDir: clamav`, `plan: standard` with >= 2 GB RAM, persistent disk `/var/lib/clamav` 2 GB).
+2. `render.yaml` wires `CLAMAV_HOST` and `CLAMAV_PORT=3310` automatically to `finova-backend`.
+
+### Option B — Managed HTTPS Antivirus API (`CLOUDMERSIVE_API_KEY`, Works on Render Free / Starter)
+If deploying `finova-backend` alone without a 2 GB+ Docker Private Service:
+1. Keep `ANTIVIRUS_PROVIDER=AUTO` (or `CLOUDMERSIVE`).
+2. Configure `CLOUDMERSIVE_API_KEY=<your-cloudmersive-virus-scan-key>` in Render environment variables.
+3. `AntivirusScannerServiceImpl` automatically uses ClamAV first if reachable, or falls back to Cloudmersive Virus Scan API over HTTPS port 443 (`https://api.cloudmersive.com/virus/scan/file`).
+4. If neither engine is reachable/configured, uploads **fail closed as `SCAN_FAILED`** (`riskScore = null`, `finalSecurityResult = UNKNOWN`) and are never sent to Gemini.
 
 ## 3. Required Backend Environment Variables (Render)
 
