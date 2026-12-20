@@ -15,6 +15,9 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.ByteArrayOutputStream;
@@ -55,10 +58,10 @@ public class AntivirusScannerServiceImpl implements AntivirusScannerService {
     public AntivirusScannerServiceImpl(
             @Value("${app.security.scanner.enabled:true}") boolean enabled,
             @Value("${app.security.scanner.provider:AUTO}") String provider,
-            @Value("${app.security.scanner.host:localhost}") String host,
+            @Value("${app.security.scanner.host:}") String host,
             @Value("${app.security.scanner.port:3310}") int port,
             @Value("${app.security.scanner.connect-timeout-ms:5000}") int connectTimeoutMs,
-            @Value("${app.security.scanner.read-timeout-ms:15000}") int readTimeoutMs,
+            @Value("${app.security.scanner.read-timeout-ms:20000}") int readTimeoutMs,
             @Value("${app.security.scanner.cloudmersive-api-key:}") String cloudmersiveApiKey,
             @Value("${app.security.scanner.cloudmersive-url:https://api.cloudmersive.com/virus/scan/file}") String cloudmersiveUrl,
             ObjectMapper objectMapper
@@ -151,15 +154,20 @@ public class AntivirusScannerServiceImpl implements AntivirusScannerService {
         }
 
         if (!"CLAMAV".equals(provider) && isCloudmersiveConfigured()) {
+            String msg = host.isBlank()
+                    ? "Cloudmersive Virus Scan API configured over HTTPS (443)."
+                    : "Configured ClamAV host unreachable; Cloudmersive HTTPS antivirus API is active.";
             return new ScannerHealthStatusDto(
                     true, true, true,
                     "Cloudmersive Cloud AV (HTTPS 443)",
                     "api.cloudmersive.com", 443,
-                    "ClamAV daemon unavailable locally; Cloudmersive HTTPS antivirus API is configured and active."
+                    msg
             );
         }
 
-        String diag = buildUnavailableDiagnostics("Connection refused or unreachable");
+        String diag = host.isBlank()
+                ? buildUnavailableDiagnostics("CLAMAV_HOST is not configured")
+                : buildUnavailableDiagnostics("Connection refused or timed out");
         return new ScannerHealthStatusDto(
                 true, false, false, "Unavailable", host, port, diag
         );
@@ -248,15 +256,22 @@ public class AntivirusScannerServiceImpl implements AntivirusScannerService {
                     cloudmersiveUrl, HttpMethod.POST, new HttpEntity<>(body, headers), String.class
             );
 
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null || response.getBody().isBlank()) {
                 return new AntivirusScanResult(
                         AntivirusStatus.SCAN_FAILED, null, "Cloudmersive Cloud AV",
-                        "Cloudmersive API returned HTTP " + response.getStatusCode().value()
+                        "Cloudmersive API returned an empty or unsuccessful response (HTTP " + response.getStatusCode().value() + ")."
                 );
             }
 
             JsonNode root = objectMapper.readTree(response.getBody());
-            boolean clean = root.path("CleanResult").asBoolean(false);
+            if (root == null || !root.has("CleanResult") || !root.get("CleanResult").isBoolean()) {
+                return new AntivirusScanResult(
+                        AntivirusStatus.SCAN_FAILED, null, "Cloudmersive Cloud AV",
+                        "Cloudmersive API returned a malformed scan payload without CleanResult."
+                );
+            }
+
+            boolean clean = root.get("CleanResult").asBoolean();
             if (clean) {
                 return new AntivirusScanResult(
                         AntivirusStatus.CLEAN, null, "Cloudmersive Cloud AV",
@@ -273,8 +288,28 @@ public class AntivirusScannerServiceImpl implements AntivirusScannerService {
                     AntivirusStatus.MALICIOUS, threat, "Cloudmersive Cloud AV",
                     "Known malware signature detected: " + threat
             );
+        } catch (HttpClientErrorException | HttpServerErrorException ex) {
+            int code = ex.getStatusCode().value();
+            String msg;
+            if (code == 401 || code == 403) {
+                msg = "Cloudmersive API authentication failed (HTTP " + code + "). Verify CLOUDMERSIVE_API_KEY in Render.";
+            } else if (code == 429) {
+                msg = "Cloudmersive API quota or rate limit exceeded (HTTP 429).";
+            } else {
+                msg = "Cloudmersive antivirus service returned HTTP " + code + ".";
+            }
+            log.warn("Cloudmersive AV HTTP failure status={}", code);
+            return new AntivirusScanResult(
+                    AntivirusStatus.SCAN_FAILED, null, "Cloudmersive Cloud AV", msg
+            );
+        } catch (ResourceAccessException ex) {
+            log.warn("Cloudmersive AV timeout/network failure: {}", ex.getMessage());
+            return new AntivirusScanResult(
+                    AntivirusStatus.SCAN_FAILED, null, "Cloudmersive Cloud AV",
+                    "Cloudmersive antivirus service timed out or could not be reached."
+            );
         } catch (Exception ex) {
-            log.warn("Cloudmersive AV scan failed: {}", ex.getMessage());
+            log.warn("Cloudmersive AV scan failed: {}", ex.getClass().getSimpleName());
             return new AntivirusScanResult(
                     AntivirusStatus.SCAN_FAILED, null, "Cloudmersive Cloud AV",
                     "Cloudmersive antivirus scan could not be completed."
@@ -289,10 +324,21 @@ public class AntivirusScannerServiceImpl implements AntivirusScannerService {
     }
 
     private String buildUnavailableDiagnostics(String clamReason) {
-        return "Security scan could not be completed. This file has not been verified as safe. "
-                + "ClamAV is unreachable at " + (host.isBlank() ? "<unset>" : host) + ":" + port
-                + (clamReason != null && !clamReason.isBlank() ? " (" + clamReason + ")" : "")
-                + (isCloudmersiveConfigured() ? "." : " and CLOUDMERSIVE_API_KEY is not configured.");
+        StringBuilder sb = new StringBuilder("Security scan could not be completed. This file has not been verified as safe.");
+        if (host.isBlank()) {
+            sb.append(" No ClamAV host configured (set CLAMAV_HOST)");
+        } else {
+            sb.append(" ClamAV unreachable at ").append(host).append(":").append(port);
+            if (clamReason != null && !clamReason.isBlank()) {
+                sb.append(" (").append(clamReason).append(")");
+            }
+        }
+        if (!isCloudmersiveConfigured() && !"CLAMAV".equals(provider)) {
+            sb.append(" and CLOUDMERSIVE_API_KEY is not configured.");
+        } else {
+            sb.append(".");
+        }
+        return sb.toString();
     }
 
     private String sendSimpleCommand(String command) throws IOException {

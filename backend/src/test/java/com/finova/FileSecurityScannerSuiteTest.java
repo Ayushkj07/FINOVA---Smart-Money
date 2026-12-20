@@ -233,11 +233,40 @@ class FileSecurityScannerSuiteTest {
         assertEquals("Eicar-Test-Signature", cloudMal.detectedThreat());
         cloudServer.verify();
 
-        // 3. No ClamAV AND no Cloudmersive -> strictly SCAN_FAILED (never CLEAN)
-        AntivirusScannerServiceImpl neitherConfigured = new AntivirusScannerServiceImpl(
-                true, "127.0.0.1", 65432, 400, 500
+        // Cloudmersive auth error (401), quota exhaustion (429), upstream error (503), and malformed JSON -> ALL must return SCAN_FAILED
+        cloudServer.reset();
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).body("{\"Message\":\"Invalid Apikey\"}"));
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).body("{\"Message\":\"Quota exceeded\"}"));
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).body("Service Unavailable"));
+        cloudServer.expect(requestTo("https://api.cloudmersive.com/virus/scan/file"))
+                .andRespond(withSuccess("{\"Status\":\"Unexpected\"}", MediaType.APPLICATION_JSON));
+
+        AntivirusScannerService.AntivirusScanResult authFail = autoWithCloudmersive.scanBytes(createValidImage("png"));
+        assertEquals(AntivirusStatus.SCAN_FAILED, authFail.status());
+        assertTrue(authFail.detailMessage().contains("authentication failed"));
+
+        AntivirusScannerService.AntivirusScanResult quotaFail = autoWithCloudmersive.scanBytes(createValidImage("png"));
+        assertEquals(AntivirusStatus.SCAN_FAILED, quotaFail.status());
+        assertTrue(quotaFail.detailMessage().contains("quota"));
+
+        AntivirusScannerService.AntivirusScanResult svcFail = autoWithCloudmersive.scanBytes(createValidImage("png"));
+        assertEquals(AntivirusStatus.SCAN_FAILED, svcFail.status());
+
+        AntivirusScannerService.AntivirusScanResult malformedFail = autoWithCloudmersive.scanBytes(createValidImage("png"));
+        assertEquals(AntivirusStatus.SCAN_FAILED, malformedFail.status());
+        cloudServer.verify();
+
+        // 3. Empty CLAMAV_HOST AND no Cloudmersive -> fail fast as SCAN_FAILED (never assume localhost)
+        AntivirusScannerServiceImpl emptyHost = new AntivirusScannerServiceImpl(
+                true, "", 3310, 400, 500
         );
-        assertEquals(AntivirusStatus.SCAN_FAILED, neitherConfigured.scanBytes("hello".getBytes(StandardCharsets.UTF_8)).status());
+        AntivirusScannerService.AntivirusScanResult noScannerRes = emptyHost.scanBytes("hello".getBytes(StandardCharsets.UTF_8));
+        assertEquals(AntivirusStatus.SCAN_FAILED, noScannerRes.status());
+        assertTrue(noScannerRes.detailMessage().contains("No ClamAV host configured"));
+        assertFalse(emptyHost.checkHealth().daemonReachable());
     }
 
     @Test
