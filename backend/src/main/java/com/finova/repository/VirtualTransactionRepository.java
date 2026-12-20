@@ -6,4 +6,5 @@ import java.util.List;
 
 public interface VirtualTransactionRepository extends JpaRepository<VirtualTransaction, Long> {
     List<VirtualTransaction> findByPortfolioIdOrderByCreatedAtDesc(Long portfolioId);
+    void deleteByPortfolioId(Long portfolioId);
 }

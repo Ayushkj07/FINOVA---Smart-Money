@@ -509,6 +509,24 @@ export const educationApi = {
     if (language) p.append('language', language);
     return api.get(`/education/awareness?${p.toString()}`);
   },
+
+  // Audited 14-Category Learning Resources, 3 Paths & Link Health Monitor
+  getLearningResources: (category?: string, learningPath?: string, status?: string) => {
+    const p = new URLSearchParams();
+    if (category && category !== 'ALL') p.append('category', category);
+    if (learningPath && learningPath !== 'ALL') p.append('learningPath', learningPath);
+    if (status && status !== 'ALL') p.append('status', status);
+    return api.get(`/learning/resources?${p.toString()}`);
+  },
+  getLearningCategories: () => api.get('/learning/categories'),
+  getLearningResourceDetail: (id: number) => api.get(`/learning/resources/${id}`),
+  getLinkHealthSummary: () => api.get('/learning/link-health'),
+  verifyAllLinks: (sync = false) => api.post(`/learning/verify-links?sync=${sync}`),
+  verifySingleLink: (id: number) => api.post(`/learning/resources/${id}/verify`),
+  replaceLearningUrl: (id: number, data: { url: string; title?: string; providerName?: string; note?: string }) =>
+    api.patch(`/learning/resources/${id}/replace`, data),
+  updateLearningStatus: (id: number, data: { verificationStatus: string; statusNote?: string }) =>
+    api.patch(`/learning/resources/${id}/status`, data),
 };
 
 export const tradingApi = {
@@ -516,15 +534,27 @@ export const tradingApi = {
     const p = new URLSearchParams();
     if (query) p.append('query', query);
     if (assetType) p.append('assetType', assetType);
-    return api.get(`/trading/instruments?${p.toString()}`);
+    return api.get(`/virtual-trading/instruments?${p.toString()}`);
   },
-  getPortfolio: () => api.get('/trading/portfolio'),
-  placeOrder: (data: { symbol: string; orderType: 'BUY' | 'SELL'; quantity: number }) =>
-    api.post('/trading/orders', data),
-  resetPortfolio: () => api.post('/trading/reset'),
-  addWatchlist: (symbol: string) => api.post('/trading/watchlist', { symbol }),
-  removeWatchlist: (symbol: string) => api.delete(`/trading/watchlist/${encodeURIComponent(symbol)}`),
-  getLeaderboard: () => api.get('/trading/leaderboard'),
+  getQuote: (symbol: string) => api.get(`/virtual-trading/quotes/${encodeURIComponent(symbol)}`),
+  getAccount: () => api.get('/virtual-trading/account'),
+  getPortfolio: () => api.get('/virtual-trading/portfolio'),
+  listOrders: () => api.get('/virtual-trading/orders'),
+  placeOrder: (data: {
+    symbol: string;
+    orderType: 'BUY' | 'SELL';
+    quantity: number;
+    orderKind?: 'MARKET' | 'LIMIT' | 'STOP_LOSS';
+    limitPrice?: number;
+    stopLossPrice?: number;
+    targetPrice?: number;
+  }) => api.post('/virtual-trading/orders', data),
+  cancelOrder: (orderId: number) => api.delete(`/virtual-trading/orders/${orderId}`),
+  getHistory: () => api.get('/virtual-trading/history'),
+  resetPortfolio: () => api.post('/virtual-trading/reset'),
+  addWatchlist: (symbol: string) => api.post('/virtual-trading/watchlist', { symbol }),
+  removeWatchlist: (symbol: string) => api.delete(`/virtual-trading/watchlist/${encodeURIComponent(symbol)}`),
+  getLeaderboard: () => api.get('/virtual-trading/leaderboard'),
 };
 
 export const intelligenceApi = {

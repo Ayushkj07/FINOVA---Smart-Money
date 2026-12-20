@@ -66,6 +66,7 @@ app:
     rate-limit-per-hour: ${AI_RATE_LIMIT_PER_HOUR:40}
   market:
     alpha-vantage-key: ${MARKET_DATA_API_KEY:}
+    twelve-data-key: ${TWELVE_DATA_API_KEY:}
   upload:
     dir: ${UPLOAD_DIR:./uploads}
     max-file-bytes: ${MAX_UPLOAD_BYTES:5242880}

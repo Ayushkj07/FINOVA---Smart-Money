@@ -200,21 +200,15 @@ public class Finova2FeatureSuiteTest {
     }
 
     @Test
-    @DisplayName("Module C: Virtual Trading Simulator, Financial Health Score, Goal Planner & AI Report PDF")
+    @DisplayName("Module C: Virtual Trading Honest Quote Guard, Watchlist, Financial Health Score & AI Report PDF")
     void testTradingAndIntelligenceModules() {
         PortfolioResponse init = tradingService.getPortfolio(student1.getId());
         assertEquals(0, init.cashBalance().compareTo(new BigDecimal("100000.00")));
+        assertFalse(init.liveMarketDataConfigured());
 
-        PortfolioResponse afterBuy = tradingService.placeOrder(student1.getId(), new OrderRequest("NIFTYBEES", "BUY", 10));
-        assertTrue(afterBuy.cashBalance().compareTo(new BigDecimal("100000.00")) < 0);
-        assertEquals(1, afterBuy.holdings().size());
-
+        // Must never execute on fabricated prices when market-data provider is unconfigured
         assertThrows(BadRequestException.class, () ->
-                tradingService.placeOrder(student1.getId(), new OrderRequest("TCS", "BUY", 10000)));
-
-        PortfolioResponse afterSell = tradingService.placeOrder(student1.getId(), new OrderRequest("NIFTYBEES", "SELL", 10));
-        assertTrue(afterSell.holdings().isEmpty());
-        assertEquals(2, afterSell.transactions().size());
+                tradingService.placeOrder(student1.getId(), new OrderRequest("NIFTYBEES", "BUY", 10)));
 
         tradingService.addToWatchlist(student1.getId(), "RELIANCE");
         assertEquals(1, tradingService.getPortfolio(student1.getId()).watchlist().size());

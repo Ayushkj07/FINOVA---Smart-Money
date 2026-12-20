@@ -22,6 +22,9 @@ public class LearningModule {
     @Column(nullable = false, length = 20)
     private String difficulty = "BEGINNER";
 
+    @Column(name = "learning_path", length = 20)
+    private String learningPath = "BEGINNER";
+
     @Column(nullable = false, length = 200)
     private String title;
 
@@ -80,6 +83,8 @@ public class LearningModule {
     public void setCategory(String category) { this.category = category; }
     public String getDifficulty() { return difficulty; }
     public void setDifficulty(String difficulty) { this.difficulty = difficulty; }
+    public String getLearningPath() { return learningPath; }
+    public void setLearningPath(String learningPath) { this.learningPath = learningPath; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getTitleHi() { return titleHi; }

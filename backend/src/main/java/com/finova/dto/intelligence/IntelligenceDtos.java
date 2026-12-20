@@ -8,10 +8,63 @@ import java.util.Map;
 
 public class IntelligenceDtos {
 
-    public record OrderRequest(String symbol, String orderType, int quantity) {}
+    public record OrderRequest(
+            String symbol,
+            String orderType,
+            int quantity,
+            String orderKind,
+            BigDecimal limitPrice,
+            BigDecimal stopLossPrice,
+            BigDecimal targetPrice
+    ) {
+        public OrderRequest(String symbol, String orderType, int quantity) {
+            this(symbol, orderType, quantity, "MARKET", null, null, null);
+        }
+    }
+
+    public record TradingInstrumentDto(
+            String symbol,
+            String tradingViewSymbol,
+            String exchange,
+            String name,
+            String assetType,
+            String marketCategory,
+            String sector,
+            String currency,
+            BigDecimal livePrice,
+            BigDecimal previousClose,
+            BigDecimal changePct,
+            String quoteStatus,
+            String marketStatusNote,
+            String dataSource,
+            Instant quoteTimestamp,
+            boolean executionAllowed
+    ) {}
+
+    public record VirtualOrderDto(
+            Long id,
+            String symbol,
+            String exchange,
+            String tradingViewSymbol,
+            String assetName,
+            String side,
+            String orderKind,
+            int quantity,
+            BigDecimal limitPrice,
+            BigDecimal stopLossPrice,
+            BigDecimal targetPrice,
+            BigDecimal executedPrice,
+            String status,
+            String executionNote,
+            String quoteSource,
+            Instant quoteTimestamp,
+            Instant createdAt
+    ) {}
 
     public record HoldingDto(
             String symbol,
+            String tradingViewSymbol,
+            String exchange,
             String assetName,
             String assetType,
             int quantity,
@@ -22,6 +75,8 @@ public class IntelligenceDtos {
             BigDecimal unrealizedPnl,
             BigDecimal unrealizedPnlPct,
             String dataSource,
+            String quoteStatus,
+            Instant quoteTimestamp,
             boolean sampleData
     ) {}
 
@@ -30,29 +85,36 @@ public class IntelligenceDtos {
             String symbol,
             String assetName,
             String orderType,
+            String orderKind,
             int quantity,
             BigDecimal price,
             BigDecimal totalValue,
             BigDecimal realizedPnl,
             String dataSource,
+            Instant quoteTimestamp,
             Instant createdAt
     ) {}
 
     public record WatchlistDto(
             Long id,
             String symbol,
+            String tradingViewSymbol,
+            String exchange,
             String assetName,
             String assetType,
             BigDecimal currentPrice,
             BigDecimal changePct,
+            String quoteStatus,
+            boolean executionAllowed,
             boolean sampleData
     ) {}
 
     public record PerformancePointDto(String label, BigDecimal portfolioValue, BigDecimal benchmarkCapital) {}
 
-    public record PortfolioResponse(
+    public record AccountSummaryDto(
             BigDecimal cashBalance,
             BigDecimal initialCapital,
+            BigDecimal investedAmount,
             BigDecimal holdingsValue,
             BigDecimal totalPortfolioValue,
             BigDecimal unrealizedPnl,
@@ -60,7 +122,26 @@ public class IntelligenceDtos {
             BigDecimal totalPnl,
             BigDecimal totalReturnPct,
             int resetCount,
+            boolean liveMarketDataConfigured,
+            String marketDataStatusMessage
+    ) {}
+
+    public record PortfolioResponse(
+            BigDecimal cashBalance,
+            BigDecimal initialCapital,
+            BigDecimal investedAmount,
+            BigDecimal holdingsValue,
+            BigDecimal totalPortfolioValue,
+            BigDecimal unrealizedPnl,
+            BigDecimal realizedPnl,
+            BigDecimal totalPnl,
+            BigDecimal totalReturnPct,
+            int resetCount,
+            boolean liveMarketDataConfigured,
+            String marketDataStatusMessage,
             List<HoldingDto> holdings,
+            List<VirtualOrderDto> openOrders,
+            List<VirtualOrderDto> orders,
             List<TransactionDto> transactions,
             List<WatchlistDto> watchlist,
             List<PerformancePointDto> performanceSeries,

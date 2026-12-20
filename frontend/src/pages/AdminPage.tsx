@@ -12,14 +12,20 @@ import {
   Search,
   Filter,
   Check,
-  X
+  X,
+  Link2,
+  RefreshCw,
 } from 'lucide-react';
-import { adminApi, adminV2Api } from '../services/api';
+import { adminApi, adminV2Api, educationApi } from '../services/api';
 import { AdminStats, UserAdminView, SupportTicket } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 
 export const AdminPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'USERS' | 'TICKETS' | 'LOGS' | 'REPORTS' | 'LEARNING' | 'RESOURCES'>('USERS');
+  const [activeTab, setActiveTab] = useState<'USERS' | 'TICKETS' | 'LOGS' | 'REPORTS' | 'LEARNING' | 'RESOURCES' | 'LINK_HEALTH'>('USERS');
+  const [linkHealth, setLinkHealth] = useState<any | null>(null);
+  const [verifyingLinks, setVerifyingLinks] = useState(false);
+  const [editingLinkId, setEditingLinkId] = useState<number | null>(null);
+  const [replacementUrl, setReplacementUrl] = useState('');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [v2Stats, setV2Stats] = useState<any | null>(null);
   const [users, setUsers] = useState<UserAdminView[]>([]);
@@ -46,7 +52,7 @@ export const AdminPage: React.FC = () => {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      const [statsRes, usersRes, ticketsRes, logsRes, v2Res, repRes, fbRes, modRes, quizRes, resRes] = await Promise.allSettled([
+      const [statsRes, usersRes, ticketsRes, logsRes, v2Res, repRes, fbRes, modRes, quizRes, resRes, lhRes] = await Promise.allSettled([
         adminApi.getStats(),
         adminApi.getUsers(),
         adminApi.getTickets(),
@@ -57,6 +63,7 @@ export const AdminPage: React.FC = () => {
         adminV2Api.listModules(),
         adminV2Api.listQuizzes(),
         adminV2Api.listResources(),
+        educationApi.getLinkHealthSummary(),
       ]);
 
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
@@ -69,6 +76,7 @@ export const AdminPage: React.FC = () => {
       if (modRes.status === 'fulfilled') setModules(modRes.value.data);
       if (quizRes.status === 'fulfilled') setQuizzes(quizRes.value.data);
       if (resRes.status === 'fulfilled') setResources(resRes.value.data);
+      if (lhRes.status === 'fulfilled') setLinkHealth(lhRes.value.data);
     } catch (err) {
       console.error('Failed to load admin data', err);
     } finally {
@@ -166,6 +174,16 @@ export const AdminPage: React.FC = () => {
             }`}
           >
             Resources &amp; Broadcasts
+          </button>
+          <button
+            onClick={() => setActiveTab('LINK_HEALTH')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'LINK_HEALTH'
+                ? 'bg-lavender-100 text-primary-dark shadow-xs'
+                : 'text-finova-muted hover:text-finova-text'
+            }`}
+          >
+            Link Health ({linkHealth?.totalResources ?? 0})
           </button>
           <button
             onClick={() => setActiveTab('TICKETS')}
@@ -520,6 +538,173 @@ export const AdminPage: React.FC = () => {
             <textarea required rows={2} placeholder="Summary" value={newResource.summary} onChange={(e) => setNewResource((r) => ({ ...r, summary: e.target.value }))} className="w-full p-2.5 rounded-xl border border-finova-border bg-secondary-bg" />
             <button type="submit" className="w-full py-2.5 rounded-xl bg-sage-600 text-white font-bold">Publish Resource</button>
           </form>
+        </div>
+      )}
+
+      {/* TAB 7: LEARNING HUB LINK HEALTH MONITOR */}
+      {activeTab === 'LINK_HEALTH' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-finova-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-extrabold text-finova-text flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-primary" /> Learning Hub Link Health Monitor
+              </h3>
+              <p className="text-xs text-finova-muted mt-0.5">
+                Last verification run: {linkHealth?.lastVerificationDate ? new Date(linkHealth.lastVerificationDate).toLocaleString() : 'Never checked'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  const res = await educationApi.getLinkHealthSummary();
+                  setLinkHealth(res.data);
+                }}
+                className="px-3.5 py-2 rounded-xl border border-finova-border bg-secondary-bg text-xs font-bold text-finova-text"
+              >
+                Refresh Status
+              </button>
+              <button
+                disabled={verifyingLinks}
+                onClick={async () => {
+                  setVerifyingLinks(true);
+                  try {
+                    const res = await educationApi.verifyAllLinks(false);
+                    setLinkHealth(res.data.summary);
+                    setAdminNotice(res.data.message);
+                  } finally {
+                    setVerifyingLinks(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold shadow-xs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${verifyingLinks ? 'animate-spin' : ''}`} />
+                <span>Verify All Links</span>
+              </button>
+            </div>
+          </div>
+
+          {linkHealth && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                <div className="p-3.5 rounded-2xl bg-white border border-finova-border text-xs">
+                  <span className="text-finova-muted">Total Resources</span>
+                  <p className="text-lg font-extrabold text-finova-text">{linkHealth.totalResources}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-sage-50 border border-sage-200 text-xs">
+                  <span className="text-sage-700">Working</span>
+                  <p className="text-lg font-extrabold text-sage-700">{linkHealth.workingCount}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs">
+                  <span className="text-finova-danger">Broken</span>
+                  <p className="text-lg font-extrabold text-finova-danger">{linkHealth.brokenCount}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-lavender-50 border border-lavender-200 text-xs">
+                  <span className="text-primary">Redirected</span>
+                  <p className="text-lg font-extrabold text-primary">{linkHealth.redirectedCount}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs">
+                  <span className="text-amber-800">Unavailable</span>
+                  <p className="text-lg font-extrabold text-amber-800">{linkHealth.unavailableCount + (linkHealth.rateLimitedCount || 0)}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white border border-finova-border text-xs">
+                  <span className="text-finova-muted">Unverified</span>
+                  <p className="text-lg font-extrabold text-finova-text">{linkHealth.unverifiedCount}</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-finova-border p-4 space-y-2.5 max-h-[520px] overflow-y-auto text-xs">
+                {(linkHealth.resources || []).map((r: any) => (
+                  <div key={r.id} className="p-3 rounded-xl bg-secondary-bg/60 border border-finova-border space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-finova-text">{r.title}</span>
+                        <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded bg-white border border-finova-border text-primary">
+                          {r.categoryLabel} • {r.learningPath}
+                        </span>
+                      </div>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                        r.verificationStatus === 'WORKING' ? 'bg-sage-100 text-sage-700'
+                          : r.verificationStatus === 'REDIRECTED' ? 'bg-lavender-100 text-primary'
+                          : r.verificationStatus === 'BROKEN' || r.verificationStatus === 'UNAVAILABLE' ? 'bg-red-100 text-finova-danger'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {r.verificationStatus}{r.httpStatusCode ? ` (${r.httpStatusCode})` : ''}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-finova-muted break-all">{r.url}</p>
+                    {r.statusNote && <p className="text-[11px] text-finova-text">{r.statusNote}</p>}
+
+                    {editingLinkId === r.id ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="url"
+                          value={replacementUrl}
+                          onChange={(e) => setReplacementUrl(e.target.value)}
+                          placeholder="https://official-verified-replacement..."
+                          className="flex-1 min-w-[220px] p-2 rounded-lg border border-finova-border bg-white text-xs"
+                        />
+                        <button
+                          onClick={async () => {
+                            try {
+                              await educationApi.replaceLearningUrl(r.id, { url: replacementUrl });
+                              setEditingLinkId(null);
+                              setReplacementUrl('');
+                              const sum = await educationApi.getLinkHealthSummary();
+                              setLinkHealth(sum.data);
+                              setAdminNotice('Resource URL replaced and re-verified.');
+                            } catch (err: any) {
+                              setAdminNotice(err.response?.data?.message || 'Failed replacing URL.');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-primary text-white font-bold"
+                        >
+                          Save &amp; Verify
+                        </button>
+                        <button
+                          onClick={() => { setEditingLinkId(null); setReplacementUrl(''); }}
+                          className="px-3 py-1.5 rounded-lg border border-finova-border bg-white font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          onClick={async () => {
+                            await educationApi.verifySingleLink(r.id);
+                            const sum = await educationApi.getLinkHealthSummary();
+                            setLinkHealth(sum.data);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-finova-border hover:border-primary font-semibold text-finova-text"
+                        >
+                          Check Now
+                        </button>
+                        <button
+                          onClick={() => { setEditingLinkId(r.id); setReplacementUrl(r.url); }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-finova-border hover:border-primary font-semibold text-primary"
+                        >
+                          Replace URL
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await educationApi.updateLearningStatus(r.id, {
+                              verificationStatus: 'UNAVAILABLE',
+                              statusNote: 'Marked unavailable by admin pending verified replacement.',
+                            });
+                            const sum = await educationApi.getLinkHealthSummary();
+                            setLinkHealth(sum.data);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:bg-red-50 font-semibold text-finova-danger"
+                        >
+                          Mark Unavailable
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 

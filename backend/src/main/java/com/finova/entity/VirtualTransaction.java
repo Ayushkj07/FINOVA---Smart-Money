@@ -27,6 +27,9 @@ public class VirtualTransaction {
     @Column(name = "order_type", nullable = false, length = 10)
     private String orderType;
 
+    @Column(name = "order_kind", length = 20)
+    private String orderKind = "MARKET";
+
     @Column(nullable = false)
     private Integer quantity;
 
@@ -42,6 +45,9 @@ public class VirtualTransaction {
     @Column(name = "data_source", nullable = false, length = 80)
     private String dataSource = "SAMPLE_MARKET_DATASET";
 
+    @Column(name = "quote_timestamp")
+    private Instant quoteTimestamp;
+
     @Column(name = "created_at", updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -55,6 +61,8 @@ public class VirtualTransaction {
     public void setAssetName(String assetName) { this.assetName = assetName; }
     public String getOrderType() { return orderType; }
     public void setOrderType(String orderType) { this.orderType = orderType; }
+    public String getOrderKind() { return orderKind; }
+    public void setOrderKind(String orderKind) { this.orderKind = orderKind; }
     public Integer getQuantity() { return quantity; }
     public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public BigDecimal getPrice() { return price; }
@@ -65,6 +73,8 @@ public class VirtualTransaction {
     public void setRealizedPnl(BigDecimal realizedPnl) { this.realizedPnl = realizedPnl; }
     public String getDataSource() { return dataSource; }
     public void setDataSource(String dataSource) { this.dataSource = dataSource; }
+    public Instant getQuoteTimestamp() { return quoteTimestamp; }
+    public void setQuoteTimestamp(Instant quoteTimestamp) { this.quoteTimestamp = quoteTimestamp; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

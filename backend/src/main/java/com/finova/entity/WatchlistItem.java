@@ -26,6 +26,12 @@ public class WatchlistItem {
     @Column(name = "asset_type", nullable = false, length = 30)
     private String assetType = "STOCK";
 
+    @Column(name = "exchange", length = 30)
+    private String exchange = "NSE";
+
+    @Column(name = "tradingview_symbol", length = 60)
+    private String tradingviewSymbol;
+
     @Column(name = "created_at", updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -39,6 +45,10 @@ public class WatchlistItem {
     public void setAssetName(String assetName) { this.assetName = assetName; }
     public String getAssetType() { return assetType; }
     public void setAssetType(String assetType) { this.assetType = assetType; }
+    public String getExchange() { return exchange; }
+    public void setExchange(String exchange) { this.exchange = exchange; }
+    public String getTradingviewSymbol() { return tradingviewSymbol; }
+    public void setTradingviewSymbol(String tradingviewSymbol) { this.tradingviewSymbol = tradingviewSymbol; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }
