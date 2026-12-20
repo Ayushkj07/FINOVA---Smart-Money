@@ -26,6 +26,7 @@ public class IntelligenceDtos {
             String symbol,
             String tradingViewSymbol,
             String exchange,
+            String providerSymbol,
             String name,
             String assetType,
             String marketCategory,
@@ -35,6 +36,8 @@ public class IntelligenceDtos {
             BigDecimal previousClose,
             BigDecimal changePct,
             String quoteStatus,
+            boolean marketOpen,
+            boolean delayed,
             String marketStatusNote,
             String dataSource,
             Instant quoteTimestamp,
@@ -123,6 +126,7 @@ public class IntelligenceDtos {
             BigDecimal totalReturnPct,
             int resetCount,
             boolean liveMarketDataConfigured,
+            String configuredProviderName,
             String marketDataStatusMessage
     ) {}
 
@@ -138,6 +142,7 @@ public class IntelligenceDtos {
             BigDecimal totalReturnPct,
             int resetCount,
             boolean liveMarketDataConfigured,
+            String configuredProviderName,
             String marketDataStatusMessage,
             List<HoldingDto> holdings,
             List<VirtualOrderDto> openOrders,

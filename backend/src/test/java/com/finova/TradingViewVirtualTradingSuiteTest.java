@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -177,5 +178,97 @@ public class TradingViewVirtualTradingSuiteTest {
         liveTradingService.addToWatchlist(trader1.getId(), "AAPL");
         assertEquals(1, liveTradingService.getPortfolio(trader1.getId()).watchlist().size());
         assertTrue(liveTradingService.getPortfolio(trader2.getId()).watchlist().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Twelve Data symbol mapping, plan restriction diagnostics & open-session staleness guard work cleanly")
+    void verifyTwelveDataMappingErrorsAndStaleness() {
+        RestTemplate tdRt = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(tdRt).ignoreExpectOrder(true).build();
+        long freshEpoch = Instant.now().minusSeconds(60).getEpochSecond();
+        long staleEpoch = Instant.now().minusSeconds(10800).getEpochSecond(); // 3 hours old
+
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=RELIANCE:NSE")))
+                .andRespond(withSuccess("""
+                        {
+                          "symbol": "RELIANCE",
+                          "exchange": "NSE",
+                          "currency": "INR",
+                          "datetime": "2026-12-20 15:15:00",
+                          "timestamp": %d,
+                          "close": "1255.50",
+                          "previous_close": "1240.00",
+                          "percent_change": "1.25",
+                          "is_market_open": true
+                        }
+                        """.formatted(freshEpoch), MediaType.APPLICATION_JSON));
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=TCS:NSE")))
+                .andRespond(withSuccess("""
+                        {
+                          "code": 403,
+                          "message": "TCS:NSE is available exclusively with Grow or Pro plans.",
+                          "status": "error"
+                        }
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=INFY:NSE")))
+                .andRespond(withSuccess("""
+                        {
+                          "symbol": "INFY",
+                          "exchange": "NSE",
+                          "currency": "INR",
+                          "timestamp": %d,
+                          "close": "1820.00",
+                          "previous_close": "1800.00",
+                          "is_market_open": true
+                        }
+                        """.formatted(staleEpoch), MediaType.APPLICATION_JSON));
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=AXISBANK:NSE")))
+                .andRespond(withSuccess("""
+                        {
+                          "symbol": "AXISBANK",
+                          "exchange": "NSE",
+                          "currency": "INR",
+                          "timestamp": %d,
+                          "close": "1140.00",
+                          "previous_close": "1132.00",
+                          "is_market_open": true
+                        }
+                        """.formatted(freshEpoch), MediaType.APPLICATION_JSON));
+
+        MarketDataProviderImpl tdProvider = new MarketDataProviderImpl(tdRt, "", "td-test-key", 60L);
+        VirtualTradingService tdService = new VirtualTradingServiceImpl(
+                portfolioRepository, holdingRepository, transactionRepository, orderRepository,
+                watchlistRepository, userRepository, tdProvider);
+
+        // 1. Chart symbol NSE:RELIANCE maps to RELIANCE:NSE and executes paper trade cleanly
+        TradingInstrumentDto relianceQuote = tdService.getQuote("NSE:RELIANCE");
+        assertEquals("NSE:RELIANCE", relianceQuote.tradingViewSymbol());
+        assertEquals("RELIANCE:NSE", relianceQuote.providerSymbol());
+        assertEquals(0, relianceQuote.livePrice().compareTo(new BigDecimal("1255.50")));
+        assertTrue(relianceQuote.executionAllowed());
+
+        PortfolioResponse bought = tdService.placeOrder(trader1.getId(),
+                new OrderRequest("NSE:RELIANCE", "BUY", 2, "MARKET", null, null, null));
+        assertTrue(bought.cashBalance().compareTo(new BigDecimal("100000.00")) < 0);
+
+        // 2. Plan-restricted NSE stock surfaces exact PLAN_RESTRICTED diagnostic & blocks execution
+        TradingInstrumentDto tcsQuote = tdService.getQuote("NSE:TCS");
+        assertEquals("PLAN_RESTRICTED", tcsQuote.quoteStatus());
+        assertFalse(tcsQuote.executionAllowed());
+        assertTrue(tcsQuote.marketStatusNote().contains("Grow/Pro"));
+        assertThrows(BadRequestException.class, () ->
+                tdService.placeOrder(trader1.getId(), new OrderRequest("NSE:TCS", "BUY", 1)));
+
+        // 3. Stale open-session quote (> 60m old) surfaces STALE_QUOTE and blocks execution
+        TradingInstrumentDto infyQuote = tdService.getQuote("NSE:INFY");
+        assertEquals("STALE_QUOTE", infyQuote.quoteStatus());
+        assertFalse(infyQuote.executionAllowed());
+        assertThrows(BadRequestException.class, () ->
+                tdService.placeOrder(trader1.getId(), new OrderRequest("NSE:INFY", "BUY", 1)));
+
+        // 4. Dynamic mapping handles valid non-prelisted NSE symbols cleanly
+        TradingInstrumentDto axisQuote = tdService.getQuote("NSE:AXISBANK");
+        assertEquals("NSE:AXISBANK", axisQuote.tradingViewSymbol());
+        assertEquals("AXISBANK:NSE", axisQuote.providerSymbol());
     }
 }

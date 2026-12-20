@@ -29,6 +29,7 @@ public interface MarketDataProvider {
             String symbol,
             String tradingViewSymbol,
             String exchange,
+            String providerSymbol,
             String name,
             String assetType,
             String marketCategory,
@@ -38,6 +39,8 @@ public interface MarketDataProvider {
             BigDecimal previousClose,
             BigDecimal changePct,
             String quoteStatus,
+            boolean marketOpen,
+            boolean delayed,
             String marketStatusNote,
             String dataSource,
             Instant quoteTimestamp,
@@ -53,4 +56,6 @@ public interface MarketDataProvider {
     Optional<TradingInstrument> getTradingInstrument(String symbol);
 
     boolean isLiveMarketDataConfigured();
+
+    String getConfiguredProviderName();
 }

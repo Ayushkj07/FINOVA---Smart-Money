@@ -5,11 +5,13 @@ import {
   Star,
   Trophy,
   Search,
-  AlertCircle,
   CandlestickChart,
   XCircle,
   Clock,
   ShieldAlert,
+  Radio,
+  CheckCircle2,
+  ArrowRight,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -64,12 +66,15 @@ export const VirtualTradingPage: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedSymbol, setSelectedSymbol] = useState('RELIANCE');
   const [selectedQuote, setSelectedQuote] = useState<any | null>(null);
-  const [quoteNotFound, setQuoteNotFound] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   // TradingView Chart state
   const [chartInterval, setChartInterval] = useState('D');
   const [chartStyle, setChartStyle] = useState<'1' | '2' | '3'>('1');
-  const [selectedIndicators, setSelectedIndicators] = useState<string[]>(['RSI@tv-basicstudies', 'MASimple@tv-basicstudies']);
+  const [selectedIndicators, setSelectedIndicators] = useState<string[]>([
+    'RSI@tv-basicstudies',
+    'MASimple@tv-basicstudies',
+  ]);
 
   // Order Ticket state
   const [orderSide, setOrderSide] = useState<'BUY' | 'SELL'>('BUY');
@@ -96,13 +101,13 @@ export const VirtualTradingPage: React.FC = () => {
   };
 
   const loadQuote = async (symbol: string) => {
-    setQuoteNotFound(false);
+    setQuoteError(null);
     try {
       const res = await tradingApi.getQuote(symbol);
       setSelectedQuote(res.data);
-    } catch {
+    } catch (err: any) {
       setSelectedQuote(null);
-      setQuoteNotFound(true);
+      setQuoteError(err.response?.data?.message || `Symbol ${symbol} is not available.`);
     }
   };
 
@@ -120,10 +125,12 @@ export const VirtualTradingPage: React.FC = () => {
   };
 
   const handleSelectSymbol = (sym: string) => {
-    setSelectedSymbol(sym);
+    const clean = sym.trim().toUpperCase();
+    if (!clean) return;
+    setSelectedSymbol(clean);
     setError(null);
     setNotice(null);
-    loadQuote(sym);
+    loadQuote(clean);
   };
 
   const toggleIndicator = (id: string) => {
@@ -182,15 +189,21 @@ export const VirtualTradingPage: React.FC = () => {
   };
 
   const toggleWatchlist = async (symbol: string) => {
-    const exists = portfolio?.watchlist?.some((w: any) => w.symbol === symbol);
+    const bareSym = symbol.includes(':') ? symbol.split(':')[1] : symbol;
+    const exists = portfolio?.watchlist?.some((w: any) => w.symbol === bareSym || w.tradingViewSymbol === symbol);
     try {
-      const res = exists ? await tradingApi.removeWatchlist(symbol) : await tradingApi.addWatchlist(symbol);
+      const res = exists ? await tradingApi.removeWatchlist(bareSym) : await tradingApi.addWatchlist(symbol);
       setPortfolio((prev: any) => (prev ? { ...prev, watchlist: res.data } : prev));
-    } catch {}
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Unable to update watchlist.');
+    }
   };
 
-  const selectedCatalogItem = instruments.find((i) => i.symbol === selectedSymbol);
-  const tvSymbol = selectedQuote?.tradingViewSymbol || selectedCatalogItem?.tradingViewSymbol || `NSE:${selectedSymbol}`;
+  const selectedCatalogItem = instruments.find((i) => i.symbol === selectedSymbol || i.tradingViewSymbol === selectedSymbol);
+  const tvSymbol =
+    selectedQuote?.tradingViewSymbol ||
+    selectedCatalogItem?.tradingViewSymbol ||
+    (selectedSymbol.includes(':') ? selectedSymbol : `NSE:${selectedSymbol}`);
   const liveQuotePrice = selectedQuote?.livePrice ?? null;
   const executionAllowed = Boolean(selectedQuote?.executionAllowed && liveQuotePrice != null);
   const estimatedOrderValue = liveQuotePrice != null ? (Number(liveQuotePrice) * Number(quantity)).toFixed(2) : null;
@@ -205,7 +218,7 @@ export const VirtualTradingPage: React.FC = () => {
           </span>
           <h1 className="text-2xl font-extrabold text-finova-text mt-2">Virtual Trading Simulator</h1>
           <p className="text-xs text-finova-muted mt-1 max-w-2xl">
-            Analyze NSE, BSE, US stocks, indices, forex, and commodities on official TradingView charts and practice risk-free virtual orders with ₹1,00,000 capital. TradingView provides charts only; FINOVA never executes real trades or fabricates prices.
+            Study NSE, BSE, NASDAQ, indices, forex &amp; commodities on interactive TradingView charts and practice risk-free ₹1,00,000 paper trading. Quotes are never fabricated when live market feeds are unavailable.
           </p>
         </div>
         <button
@@ -217,26 +230,65 @@ export const VirtualTradingPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Honest Market Data Status Banner */}
-      {portfolio && (
-        <div className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${
-          portfolio.liveMarketDataConfigured
-            ? 'bg-lavender-50 border-lavender-200 text-finova-text'
-            : 'bg-amber-50 border-amber-200 text-amber-900'
-        }`}>
-          {portfolio.liveMarketDataConfigured ? (
-            <AlertCircle className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
-          ) : (
-            <ShieldAlert className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
-          )}
-          <div className="space-y-0.5">
-            <p className="font-bold">
-              {portfolio.liveMarketDataConfigured ? 'Live / Delayed Market Data Active' : 'Virtual Order Execution Paused — Market-Data Provider Not Configured'}
+      {/* Market Data & Execution Status Panel (Task 6) */}
+      <div className="bg-white rounded-3xl p-5 border border-finova-border shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-finova-text flex items-center gap-1.5">
+            <Radio className={`w-4 h-4 ${executionAllowed ? 'text-finova-success' : 'text-amber-600'}`} />
+            Market Data &amp; Execution Readiness ({tvSymbol})
+          </h2>
+          <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+            executionAllowed
+              ? 'bg-sage-100 text-sage-700'
+              : 'bg-amber-100 text-amber-800'
+          }`}>
+            {executionAllowed ? 'Paper Execution Active' : 'Paper Execution Paused'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Provider</p>
+            <p className="font-bold text-finova-text mt-0.5 truncate">
+              {selectedQuote?.dataSource || portfolio?.configuredProviderName || 'Not Configured'}
             </p>
-            <p className="text-[11px]">{portfolio.marketDataStatusMessage}</p>
+          </div>
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Market Session</p>
+            <p className="font-bold text-finova-text mt-0.5">
+              {selectedQuote ? (selectedQuote.marketOpen ? 'Market Open' : 'Market Closed') : '--'}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Data Timeliness</p>
+            <p className="font-bold text-finova-text mt-0.5">
+              {liveQuotePrice != null ? (selectedQuote?.delayed ? 'Delayed / Settled' : 'Real-Time') : 'No Feed'}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Quote Status</p>
+            <p className="font-bold text-finova-text mt-0.5 truncate">
+              {selectedQuote?.quoteStatus || 'UNAVAILABLE'}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Last Updated</p>
+            <p className="font-bold text-finova-text mt-0.5 truncate">
+              {selectedQuote?.quoteTimestamp ? new Date(selectedQuote.quoteTimestamp).toLocaleTimeString() : 'N/A'}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-secondary-bg border border-finova-border">
+            <p className="text-[10px] text-finova-muted">Provider Symbol</p>
+            <p className="font-bold text-primary mt-0.5 truncate">
+              {selectedQuote?.providerSymbol || '--'}
+            </p>
           </div>
         </div>
-      )}
+
+        <p className="text-[11px] text-finova-muted">
+          {selectedQuote?.marketStatusNote || portfolio?.marketDataStatusMessage}
+        </p>
+      </div>
 
       {/* Portfolio KPI Cards */}
       {portfolio && (
@@ -367,20 +419,41 @@ export const VirtualTradingPage: React.FC = () => {
         <div className="lg:col-span-4 space-y-5">
           <div className="bg-white rounded-3xl p-5 border border-finova-border shadow-sm space-y-4">
             <h2 className="text-sm font-bold text-finova-text flex items-center gap-2">
-              <Search className="w-4 h-4 text-primary" /> Symbol Search &amp; Watchlist
+              <Search className="w-4 h-4 text-primary" /> Symbol Search &amp; Order Ticket
             </h2>
 
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => handleSearch(e.target.value)}
-              placeholder="Search RELIANCE, AAPL, EURUSD, GOLD..."
-              className="w-full rounded-2xl border border-finova-border bg-secondary-bg px-3.5 py-2.5 text-xs"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => handleSearch(e.target.value)}
+                placeholder="Search or enter NSE:WIPRO, AAPL..."
+                className="flex-1 rounded-2xl border border-finova-border bg-secondary-bg px-3.5 py-2.5 text-xs"
+              />
+              {query.trim() && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectSymbol(query.trim())}
+                  className="px-3 py-2 rounded-2xl bg-lavender-100 text-primary text-xs font-bold inline-flex items-center gap-1 hover:bg-lavender-200"
+                  title="Load Symbol"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
             {instruments.length === 0 ? (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                Symbol not available in the supported TradingView / market catalog. Clear search or choose another NSE/BSE/US/Forex/Commodity instrument.
+              <div className="p-3 rounded-xl bg-lavender-50 border border-lavender-200 text-[11px] text-finova-text space-y-2">
+                <p>No exact catalog preset matched "{query}".</p>
+                {query.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSymbol(query.trim())}
+                    className="px-3 py-1.5 rounded-lg bg-primary text-white text-[11px] font-bold"
+                  >
+                    Load Chart &amp; Map "{query.trim().toUpperCase()}"
+                  </button>
+                )}
               </div>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
@@ -398,7 +471,7 @@ export const VirtualTradingPage: React.FC = () => {
                         <p className="text-xs font-bold text-finova-text">{i.tradingViewSymbol}</p>
                         <p className="text-[10px] text-finova-muted truncate">{i.name}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-shrink-0">
                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-secondary-bg text-finova-muted">
                           {i.assetType}
                         </span>
@@ -424,140 +497,143 @@ export const VirtualTradingPage: React.FC = () => {
             <form onSubmit={handleOrder} className="pt-3 border-t border-finova-border space-y-3">
               {error && <div className="p-2.5 rounded-xl bg-red-50 text-xs text-finova-danger">{error}</div>}
               {notice && <div className="p-2.5 rounded-xl bg-sage-50 text-xs text-sage-700">{notice}</div>}
-              {quoteNotFound && (
-                <div className="p-2.5 rounded-xl bg-amber-50 text-xs text-amber-800">
-                  Unavailable symbol — choose a supported security from the catalog.
-                </div>
+              {quoteError && (
+                <div className="p-2.5 rounded-xl bg-red-50 text-xs text-finova-danger">{quoteError}</div>
               )}
 
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-finova-text">{tvSymbol}</span>
                 <span className="text-finova-muted font-semibold">
-                  {liveQuotePrice != null ? `Quote: ${selectedQuote.currency} ${liveQuotePrice}` : 'Quote Unavailable'}
+                  {liveQuotePrice != null ? `${selectedQuote.currency} ${liveQuotePrice}` : 'Quote Unavailable'}
                 </span>
               </div>
 
               {selectedQuote?.quoteTimestamp && (
                 <p className="text-[10px] text-finova-muted flex items-center gap-1">
-                  <Clock className="w-3 h-3" /> Quote Timestamp: {new Date(selectedQuote.quoteTimestamp).toLocaleString()} ({selectedQuote.dataSource})
+                  <Clock className="w-3 h-3" /> {new Date(selectedQuote.quoteTimestamp).toLocaleString()} ({selectedQuote.dataSource})
                 </p>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
-                {(['BUY', 'SELL'] as const).map((side) => (
-                  <button
-                    key={side}
-                    type="button"
-                    onClick={() => setOrderSide(side)}
-                    className={`py-2 rounded-xl text-xs font-bold border ${
-                      orderSide === side
-                        ? side === 'BUY'
-                          ? 'bg-sage-600 text-white border-sage-600'
-                          : 'bg-finova-danger text-white border-finova-danger'
-                        : 'bg-secondary-bg text-finova-muted border-finova-border'
-                    }`}
-                  >
-                    {side}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['MARKET', 'LIMIT', 'STOP_LOSS'] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setOrderKind(k)}
-                    className={`py-1.5 rounded-lg text-[10px] font-bold border ${
-                      orderKind === k
-                        ? 'bg-lavender-100 text-primary border-primary'
-                        : 'bg-white text-finova-muted border-finova-border'
-                    }`}
-                  >
-                    {k.replace('_', ' ')}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-finova-muted mb-1">Quantity</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={quantity}
-                    onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                    className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
-                  />
+              {!executionAllowed ? (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs text-amber-900">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <ShieldAlert className="w-4 h-4 text-amber-700 flex-shrink-0" />
+                    <span>Virtual BUY / SELL Unavailable ({selectedQuote?.quoteStatus || 'NO FEED'})</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    {selectedQuote?.marketStatusNote ||
+                      'Live market-data provider not configured (set TWELVE_DATA_API_KEY or MARKET_DATA_API_KEY in backend env). FINOVA will not fabricate quotes.'}
+                  </p>
                 </div>
-                {orderKind === 'LIMIT' && (
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['BUY', 'SELL'] as const).map((side) => (
+                      <button
+                        key={side}
+                        type="button"
+                        onClick={() => setOrderSide(side)}
+                        className={`py-2 rounded-xl text-xs font-bold border ${
+                          orderSide === side
+                            ? side === 'BUY'
+                              ? 'bg-sage-600 text-white border-sage-600'
+                              : 'bg-finova-danger text-white border-finova-danger'
+                            : 'bg-secondary-bg text-finova-muted border-finova-border'
+                        }`}
+                      >
+                        {side}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['MARKET', 'LIMIT', 'STOP_LOSS'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setOrderKind(k)}
+                        className={`py-1.5 rounded-lg text-[10px] font-bold border ${
+                          orderKind === k
+                            ? 'bg-lavender-100 text-primary border-primary'
+                            : 'bg-white text-finova-muted border-finova-border'
+                        }`}
+                      >
+                        {k.replace('_', ' ')}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-finova-muted mb-1">Quantity</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={quantity}
+                        onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
+                      />
+                    </div>
+                    {orderKind === 'LIMIT' && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-finova-muted mb-1">Limit Price</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          value={limitPrice}
+                          onChange={(e) => setLimitPrice(e.target.value)}
+                          placeholder="Target trigger"
+                          className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
+                        />
+                      </div>
+                    )}
+                    {orderKind === 'STOP_LOSS' && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-finova-muted mb-1">Stop-Loss Trigger</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          value={stopLossPrice}
+                          onChange={(e) => setStopLossPrice(e.target.value)}
+                          placeholder="SL trigger"
+                          className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div>
-                    <label className="block text-[11px] font-semibold text-finova-muted mb-1">Limit Price</label>
+                    <label className="block text-[10px] font-semibold text-finova-muted mb-1">Optional Target Price</label>
                     <input
                       type="number"
                       step="0.01"
-                      required
-                      value={limitPrice}
-                      onChange={(e) => setLimitPrice(e.target.value)}
-                      placeholder="Target trigger"
-                      className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
+                      value={targetPrice}
+                      onChange={(e) => setTargetPrice(e.target.value)}
+                      placeholder="Optional reference target"
+                      className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-1.5 text-xs"
                     />
                   </div>
-                )}
-                {orderKind === 'STOP_LOSS' && (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-finova-muted mb-1">Stop-Loss Trigger</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={stopLossPrice}
-                      onChange={(e) => setStopLossPrice(e.target.value)}
-                      placeholder="SL trigger"
-                      className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-2 text-xs"
-                    />
-                  </div>
-                )}
-              </div>
 
-              <div>
-                <label className="block text-[10px] font-semibold text-finova-muted mb-1">Optional Target Price</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={targetPrice}
-                  onChange={(e) => setTargetPrice(e.target.value)}
-                  placeholder="Optional reference target"
-                  className="w-full rounded-xl border border-finova-border bg-secondary-bg px-3 py-1.5 text-xs"
-                />
-              </div>
+                  {estimatedOrderValue && (
+                    <div className="flex items-center justify-between text-[11px] bg-secondary-bg p-2.5 rounded-xl border border-finova-border">
+                      <span className="text-finova-muted">Estimated Order Value</span>
+                      <span className="font-bold text-finova-text">{selectedQuote.currency} {estimatedOrderValue}</span>
+                    </div>
+                  )}
 
-              {estimatedOrderValue && (
-                <div className="flex items-center justify-between text-[11px] bg-secondary-bg p-2.5 rounded-xl border border-finova-border">
-                  <span className="text-finova-muted">Estimated Order Value</span>
-                  <span className="font-bold text-finova-text">{selectedQuote.currency} {estimatedOrderValue}</span>
-                </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-2.5 rounded-2xl text-xs font-bold shadow-sm bg-primary hover:bg-primary-dark text-white inline-flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{submitting ? 'Executing...' : `Place Simulated ${orderKind} ${orderSide}`}</span>
+                  </button>
+                </>
               )}
-
-              <button
-                type="submit"
-                disabled={submitting || !executionAllowed}
-                className={`w-full py-2.5 rounded-2xl text-xs font-bold shadow-sm ${
-                  executionAllowed
-                    ? 'bg-primary hover:bg-primary-dark text-white'
-                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                {submitting
-                  ? 'Placing Order...'
-                  : executionAllowed
-                    ? `Place Simulated ${orderKind} ${orderSide}`
-                    : `Execution Unavailable (${selectedQuote?.quoteStatus || 'NO PROVIDER'})`}
-              </button>
-              <p className="text-[10px] text-finova-muted leading-relaxed">
-                Execution rule: Orders validate virtual cash / holdings against live provider quotes (delayed/settled close if market closed) and never fill on fabricated prices.
-              </p>
             </form>
           </div>
 
@@ -611,8 +687,6 @@ export const VirtualTradingPage: React.FC = () => {
             style={chartStyle}
             studies={selectedIndicators}
             exchangeLabel={selectedQuote?.exchange || selectedCatalogItem?.exchange}
-            quoteStatus={selectedQuote?.quoteStatus}
-            marketStatusNote={selectedQuote?.marketStatusNote}
           />
 
           {/* Open Limit / Stop-Loss Orders */}
@@ -644,7 +718,7 @@ export const VirtualTradingPage: React.FC = () => {
           <div className="bg-white rounded-3xl p-6 border border-finova-border shadow-sm">
             <h3 className="text-sm font-bold text-finova-text mb-3">Virtual Holdings ({portfolio?.holdings?.length || 0})</h3>
             {!portfolio?.holdings?.length ? (
-              <p className="text-xs text-finova-muted">No open holdings yet. Execute a simulated BUY order when a live quote feed is connected.</p>
+              <p className="text-xs text-finova-muted">No open holdings yet. Execute a simulated BUY order when a live quote feed is active.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">

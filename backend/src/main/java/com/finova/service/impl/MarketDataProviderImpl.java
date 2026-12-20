@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
@@ -17,18 +18,23 @@ import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 @Service
 public class MarketDataProviderImpl implements MarketDataProvider {
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataProviderImpl.class);
     private static final String SAMPLE_SOURCE = "FINOVA Curated Educational Baseline (Historical Reference Only)";
+    private static final Pattern SAFE_TICKER_PATTERN = Pattern.compile("^[A-Z0-9._-]{1,20}$");
 
     @Value("${app.market.alpha-vantage-key:}")
     private String alphaVantageKey;
 
     @Value("${app.market.twelve-data-key:}")
     private String twelveDataKey;
+
+    @Value("${app.market.max-quote-age-minutes:120}")
+    private long maxQuoteAgeMinutes = 120;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RestTemplate restTemplate;
@@ -40,8 +46,17 @@ public class MarketDataProviderImpl implements MarketDataProvider {
             BigDecimal changePct,
             String source,
             String quoteStatus,
+            boolean marketOpen,
+            boolean delayed,
             String statusNote,
+            Instant quoteTimestamp,
             Instant fetchedAt
+    ) {}
+
+    private record ProviderFetchOutcome(
+            CachedLiveQuote quote,
+            String errorStatus,
+            String errorMessage
     ) {}
 
     private record CatalogEntry(
@@ -67,9 +82,14 @@ public class MarketDataProviderImpl implements MarketDataProvider {
     }
 
     public MarketDataProviderImpl(RestTemplate restTemplate, String alphaVantageKey, String twelveDataKey) {
+        this(restTemplate, alphaVantageKey, twelveDataKey, 120L);
+    }
+
+    public MarketDataProviderImpl(RestTemplate restTemplate, String alphaVantageKey, String twelveDataKey, long maxQuoteAgeMinutes) {
         this.restTemplate = restTemplate;
         this.alphaVantageKey = alphaVantageKey;
         this.twelveDataKey = twelveDataKey;
+        this.maxQuoteAgeMinutes = maxQuoteAgeMinutes;
     }
 
     private static final List<MarketInstrument> SAMPLE_UNIVERSE = buildSampleUniverse();
@@ -77,7 +97,15 @@ public class MarketDataProviderImpl implements MarketDataProvider {
 
     @Override
     public boolean isLiveMarketDataConfigured() {
-        return hasKey(alphaVantageKey) || hasKey(twelveDataKey);
+        return hasKey(twelveDataKey) || hasKey(alphaVantageKey);
+    }
+
+    @Override
+    public String getConfiguredProviderName() {
+        if (hasKey(twelveDataKey) && hasKey(alphaVantageKey)) return "Twelve Data + Alpha Vantage";
+        if (hasKey(twelveDataKey)) return "Twelve Data";
+        if (hasKey(alphaVantageKey)) return "Alpha Vantage";
+        return "Not Configured";
     }
 
     @Override
@@ -133,135 +161,303 @@ public class MarketDataProviderImpl implements MarketDataProvider {
     @Override
     public Optional<TradingInstrument> getTradingInstrument(String symbol) {
         if (symbol == null || symbol.isBlank()) return Optional.empty();
-        String raw = symbol.trim().toUpperCase(Locale.ROOT);
+        CatalogEntry resolved = resolveCatalogEntry(symbol);
+        if (resolved == null) return Optional.empty();
+        return Optional.of(toTradingInstrument(resolved, true));
+    }
+
+    private CatalogEntry resolveCatalogEntry(String rawInput) {
+        String raw = rawInput.trim().toUpperCase(Locale.ROOT);
         String bare = normalizeBareSymbol(raw);
 
-        Optional<CatalogEntry> match = TRADING_CATALOG.stream()
+        Optional<CatalogEntry> exact = TRADING_CATALOG.stream()
                 .filter(e -> e.symbol().equalsIgnoreCase(raw)
                         || e.tradingViewSymbol().equalsIgnoreCase(raw)
                         || e.symbol().equalsIgnoreCase(bare))
                 .findFirst();
+        if (exact.isPresent()) {
+            return exact.get();
+        }
 
-        return match.map(entry -> toTradingInstrument(entry, true));
+        // Dynamic symbol mapping for arbitrary valid exchange-prefixed or NSE ticker symbols
+        String exchange = "NSE";
+        String ticker = raw;
+        if (raw.contains(":")) {
+            String[] parts = raw.split(":", 2);
+            exchange = parts[0].trim();
+            ticker = parts[1].trim();
+        } else if (raw.endsWith(".NSE")) {
+            exchange = "NSE";
+            ticker = raw.substring(0, raw.length() - 4);
+        } else if (raw.endsWith(".BSE")) {
+            exchange = "BSE";
+            ticker = raw.substring(0, raw.length() - 4);
+        }
+
+        if (!SAFE_TICKER_PATTERN.matcher(ticker).matches()) {
+            return null;
+        }
+
+        String tvSym = exchange + ":" + ticker;
+        String marketCat = switch (exchange) {
+            case "BSE" -> "BSE";
+            case "NASDAQ", "NYSE", "AMEX" -> "US";
+            case "FX" -> "FOREX";
+            default -> "NSE";
+        };
+        String currency = ("US".equals(marketCat) || "FOREX".equals(marketCat)) ? "USD" : "INR";
+        String tdSym = switch (marketCat) {
+            case "NSE" -> ticker + ":NSE";
+            case "BSE" -> ticker + ":BSE";
+            case "US" -> ticker;
+            case "FOREX" -> ticker.length() == 6 ? ticker.substring(0, 3) + "/" + ticker.substring(3) : ticker;
+            default -> ticker + ":NSE";
+        };
+        String avSym = switch (marketCat) {
+            case "NSE", "BSE" -> ticker + ".BSE";
+            case "US" -> ticker;
+            case "FOREX" -> ticker.length() == 6 ? ticker.substring(0, 3) + "/" + ticker.substring(3) : ticker;
+            default -> ticker + ".BSE";
+        };
+        return new CatalogEntry(
+                ticker, tvSym, exchange, ticker + " (" + exchange + ")",
+                "FOREX".equals(marketCat) ? "FOREX" : "STOCK",
+                marketCat, "Equity / Market Security", currency, avSym, tdSym, true
+        );
+    }
+
+    private String preferredProviderSymbol(CatalogEntry entry) {
+        if (hasKey(twelveDataKey) && entry.twelveDataSymbol() != null) return entry.twelveDataSymbol();
+        if (hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) return entry.alphaVantageSymbol();
+        return entry.twelveDataSymbol() != null ? entry.twelveDataSymbol() : entry.tradingViewSymbol();
     }
 
     private TradingInstrument toTradingInstrument(CatalogEntry entry, boolean fetchLiveIfConfigured) {
+        String providerSym = preferredProviderSymbol(entry);
+        boolean openSession = !isExchangeClosed(entry.marketCategory());
+
         if (!entry.tradable()) {
             return new TradingInstrument(
-                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), entry.name(),
+                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
                     entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
                     null, null, null,
-                    "CHART_ONLY_INDEX",
-                    "Benchmark index displayed via TradingView chart. Select an index ETF (e.g. NIFTYBEES) to execute virtual paper trades.",
+                    "CHART_ONLY_INDEX", openSession, true,
+                    "Benchmark index displayed on TradingView chart. Select an index ETF (e.g. NIFTYBEES) for simulated trades.",
                     "TradingView Chart Index", null, false
             );
         }
 
         if (!isLiveMarketDataConfigured()) {
             return new TradingInstrument(
-                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), entry.name(),
+                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
                     entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
                     null, null, null,
-                    "PROVIDER_UNCONFIGURED",
-                    "Live market-data provider not configured (MARKET_DATA_API_KEY / TWELVE_DATA_API_KEY missing). "
-                            + "FINOVA does not fabricate execution prices; TradingView charts remain active for study.",
-                    "No Market-Data Provider Configured", null, false
+                    "PROVIDER_UNCONFIGURED", openSession, true,
+                    "Live market-data API key missing (configure TWELVE_DATA_API_KEY or MARKET_DATA_API_KEY in backend env). Virtual execution is paused so FINOVA never fabricates quotes.",
+                    "Not Configured", null, false
             );
         }
 
         if (!fetchLiveIfConfigured) {
             CachedLiveQuote cached = liveCache.get(entry.symbol());
             if (cached != null && cached.fetchedAt().isAfter(Instant.now().minusSeconds(180))) {
-                return buildLiveTradingInstrument(entry, cached);
+                return buildLiveTradingInstrument(entry, providerSym, cached);
             }
             return new TradingInstrument(
-                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), entry.name(),
+                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
                     entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
                     null, null, null,
-                    "QUOTE_ON_SELECT",
-                    "Select symbol to fetch latest quote from configured market-data provider.",
-                    hasKey(alphaVantageKey) ? "Alpha Vantage (On-Demand)" : "Twelve Data (On-Demand)",
-                    null, false
+                    "QUOTE_ON_SELECT", openSession, true,
+                    "Select symbol to request the latest quote from " + getConfiguredProviderName() + ".",
+                    getConfiguredProviderName(), null, false
             );
         }
 
-        CachedLiveQuote quote = fetchLiveQuote(entry);
-        if (quote == null) {
+        ProviderFetchOutcome outcome = fetchLiveQuoteOutcome(entry);
+        if (outcome.quote() == null) {
+            String errStatus = outcome.errorStatus() != null ? outcome.errorStatus() : "UNAVAILABLE";
+            String errMsg = outcome.errorMessage() != null ? outcome.errorMessage()
+                    : "Quote unavailable from configured provider for " + providerSym + ".";
             return new TradingInstrument(
-                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), entry.name(),
+                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
                     entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
                     null, null, null,
-                    "UNAVAILABLE",
-                    "Live quote temporarily unavailable (provider rate limit, unsupported market feed, or exchange holiday/missing quote).",
-                    hasKey(alphaVantageKey) ? "Alpha Vantage" : "Twelve Data",
-                    null, false
+                    errStatus, openSession, true, errMsg,
+                    getConfiguredProviderName(), null, false
             );
         }
-        return buildLiveTradingInstrument(entry, quote);
+
+        CachedLiveQuote q = outcome.quote();
+        // Staleness check against threshold during open market sessions
+        if (q.marketOpen() && q.quoteTimestamp() != null
+                && q.quoteTimestamp().isBefore(Instant.now().minus(Duration.ofMinutes(maxQuoteAgeMinutes)))) {
+            return new TradingInstrument(
+                    entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
+                    entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
+                    q.price(), q.prevClose(), q.changePct(),
+                    "STALE_QUOTE", true, true,
+                    "Quote age exceeds " + maxQuoteAgeMinutes + " minute staleness limit; execution blocked until fresh data arrives.",
+                    q.source(), q.quoteTimestamp(), false
+            );
+        }
+
+        return buildLiveTradingInstrument(entry, providerSym, q);
     }
 
-    private TradingInstrument buildLiveTradingInstrument(CatalogEntry entry, CachedLiveQuote quote) {
+    private TradingInstrument buildLiveTradingInstrument(CatalogEntry entry, String providerSym, CachedLiveQuote quote) {
         return new TradingInstrument(
-                entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), entry.name(),
+                entry.symbol(), entry.tradingViewSymbol(), entry.exchange(), providerSym, entry.name(),
                 entry.assetType(), entry.marketCategory(), entry.sector(), entry.currency(),
                 quote.price(), quote.prevClose(), quote.changePct(),
-                quote.quoteStatus(), quote.statusNote(), quote.source(),
-                quote.fetchedAt(), quote.price() != null && quote.price().compareTo(BigDecimal.ZERO) > 0
+                quote.quoteStatus(), quote.marketOpen(), quote.delayed(),
+                quote.statusNote(), quote.source(), quote.quoteTimestamp(),
+                quote.price() != null && quote.price().compareTo(BigDecimal.ZERO) > 0
         );
     }
 
-    private CachedLiveQuote fetchLiveQuote(CatalogEntry entry) {
+    private ProviderFetchOutcome fetchLiveQuoteOutcome(CatalogEntry entry) {
         CachedLiveQuote cached = liveCache.get(entry.symbol());
         if (cached != null && cached.fetchedAt().isAfter(Instant.now().minusSeconds(120))) {
-            return cached;
+            return new ProviderFetchOutcome(cached, null, null);
         }
 
-        CachedLiveQuote fetched = null;
+        ProviderFetchOutcome lastOutcome = null;
         if (hasKey(twelveDataKey) && entry.twelveDataSymbol() != null) {
-            fetched = fetchFromTwelveData(entry);
+            lastOutcome = fetchFromTwelveData(entry);
+            if (lastOutcome.quote() != null) {
+                liveCache.put(entry.symbol(), lastOutcome.quote());
+                return lastOutcome;
+            }
         }
-        if (fetched == null && hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) {
-            fetched = fetchFromAlphaVantage(entry);
+        if (hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) {
+            ProviderFetchOutcome avOutcome = fetchFromAlphaVantage(entry);
+            if (avOutcome.quote() != null) {
+                liveCache.put(entry.symbol(), avOutcome.quote());
+                return avOutcome;
+            }
+            if (lastOutcome == null) lastOutcome = avOutcome;
         }
-        if (fetched != null) {
-            liveCache.put(entry.symbol(), fetched);
-        }
-        return fetched;
+        return lastOutcome != null ? lastOutcome
+                : new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
+                "Symbol " + entry.tradingViewSymbol() + " is not mapped on the active market-data provider.");
     }
 
-    private CachedLiveQuote fetchFromAlphaVantage(CatalogEntry entry) {
+    private ProviderFetchOutcome fetchFromTwelveData(CatalogEntry entry) {
+        String sym = entry.twelveDataSymbol();
         try {
-            if ("FOREX".equalsIgnoreCase(entry.assetType()) && entry.alphaVantageSymbol().contains("/")) {
-                String[] pair = entry.alphaVantageSymbol().split("/");
+            String url = "https://api.twelvedata.com/quote?symbol=" + sym + "&apikey=" + twelveDataKey.trim();
+            ResponseEntity<String> res = restTemplate.getForEntity(url, String.class);
+            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
+                JsonNode root = objectMapper.readTree(res.getBody());
+                if (root.has("status") && "error".equalsIgnoreCase(root.path("status").asText())) {
+                    int code = root.path("code").asInt(400);
+                    String msg = root.path("message").asText("Twelve Data error");
+                    return classifyTwelveDataError(code, msg, sym, entry.exchange());
+                }
+                String closeStr = root.path("close").asText("");
+                String prevStr = root.path("previous_close").asText("");
+                String pctStr = root.path("percent_change").asText("");
+                boolean isMarketOpen = root.path("is_market_open").asBoolean(!isExchangeClosed(entry.marketCategory()));
+                long tsEpoch = root.path("timestamp").asLong(0L);
+                String dtStr = root.path("datetime").asText("");
+                Instant qTimestamp = tsEpoch > 0 ? Instant.ofEpochSecond(tsEpoch) : Instant.now();
+
+                if (!closeStr.isBlank()) {
+                    BigDecimal price = new BigDecimal(closeStr).setScale(2, RoundingMode.HALF_UP);
+                    BigDecimal prev = !prevStr.isBlank() ? new BigDecimal(prevStr).setScale(2, RoundingMode.HALF_UP) : price;
+                    BigDecimal chg;
+                    if (!pctStr.isBlank()) {
+                        chg = new BigDecimal(pctStr).setScale(2, RoundingMode.HALF_UP);
+                    } else {
+                        chg = prev.compareTo(BigDecimal.ZERO) > 0
+                                ? price.subtract(prev).divide(prev, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)
+                                : BigDecimal.ZERO;
+                    }
+                    String status = isMarketOpen ? "LIVE_DELAYED" : "MARKET_CLOSED";
+                    String note = isMarketOpen
+                            ? "Twelve Data quote feed for " + sym + (dtStr.isBlank() ? "" : " (" + dtStr + ")") + " — delayed/indicative paper execution."
+                            : "Market closed (" + entry.exchange() + "); using settled close " + (!dtStr.isBlank() ? "(" + dtStr + ") " : "") + "from Twelve Data.";
+                    CachedLiveQuote q = new CachedLiveQuote(
+                            price, prev, chg, "Twelve Data (" + sym + ")",
+                            status, isMarketOpen, true, note, qTimestamp, Instant.now()
+                    );
+                    return new ProviderFetchOutcome(q, null, null);
+                }
+                return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data returned an empty quote for " + sym + ".");
+            }
+        } catch (HttpClientErrorException httpEx) {
+            return classifyTwelveDataError(httpEx.getStatusCode().value(), httpEx.getResponseBodyAsString(), sym, entry.exchange());
+        } catch (Exception ex) {
+            log.warn("Twelve Data request failed for {}: {}", sym, ex.getMessage());
+            return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data connection failed: " + ex.getMessage());
+        }
+        return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data returned no response.");
+    }
+
+    private ProviderFetchOutcome classifyTwelveDataError(int code, String rawMsg, String sym, String exchange) {
+        String lower = rawMsg != null ? rawMsg.toLowerCase(Locale.ROOT) : "";
+        if (code == 401 || lower.contains("apikey is invalid") || lower.contains("invalid api key")) {
+            return new ProviderFetchOutcome(null, "PROVIDER_AUTH_FAILED",
+                    "Twelve Data rejected TWELVE_DATA_API_KEY (401 Unauthorized). Verify the key in Render.");
+        }
+        if (code == 403 || lower.contains("grow") || lower.contains("pro") || lower.contains("plan") || lower.contains("upgrade")) {
+            return new ProviderFetchOutcome(null, "PLAN_RESTRICTED",
+                    "Twelve Data subscription does not cover " + exchange + " symbol " + sym + " (Indian NSE/BSE exchanges require Twelve Data Grow/Pro plan).");
+        }
+        if (code == 429 || lower.contains("limit") || lower.contains("credits")) {
+            return new ProviderFetchOutcome(null, "RATE_LIMITED",
+                    "Twelve Data API rate limit / credit quota exceeded. Retry in a minute.");
+        }
+        if (code == 404 || lower.contains("not found") || lower.contains("invalid symbol")) {
+            return new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
+                    "Symbol " + sym + " is not supported on Twelve Data.");
+        }
+        return new ProviderFetchOutcome(null, "UNAVAILABLE",
+                "Twelve Data quote unavailable for " + sym + ": " + (rawMsg != null ? rawMsg : "HTTP " + code));
+    }
+
+    private ProviderFetchOutcome fetchFromAlphaVantage(CatalogEntry entry) {
+        String sym = entry.alphaVantageSymbol();
+        try {
+            if ("FOREX".equalsIgnoreCase(entry.assetType()) && sym.contains("/")) {
+                String[] pair = sym.split("/");
                 String url = "https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency="
                         + pair[0] + "&to_currency=" + pair[1] + "&apikey=" + alphaVantageKey.trim();
                 ResponseEntity<String> res = restTemplate.getForEntity(url, String.class);
                 if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
-                    JsonNode node = objectMapper.readTree(res.getBody()).path("Realtime Currency Exchange Rate");
+                    JsonNode root = objectMapper.readTree(res.getBody());
+                    if (root.has("Note") || root.has("Information")) {
+                        return new ProviderFetchOutcome(null, "RATE_LIMITED", "Alpha Vantage API rate limit reached.");
+                    }
+                    JsonNode node = root.path("Realtime Currency Exchange Rate");
                     String rateStr = node.path("5. Exchange Rate").asText("");
                     String refreshed = node.path("6. Last Refreshed").asText("");
                     if (!rateStr.isBlank()) {
                         BigDecimal price = new BigDecimal(rateStr).setScale(2, RoundingMode.HALF_UP);
-                        return new CachedLiveQuote(
+                        CachedLiveQuote q = new CachedLiveQuote(
                                 price, price, BigDecimal.ZERO,
                                 "Alpha Vantage Currency Exchange Rate",
-                                "LIVE_DELAYED",
-                                "Forex rate as of " + (!refreshed.isBlank() ? refreshed : "latest provider update") + " (delayed/indicative).",
-                                Instant.now()
+                                "LIVE_DELAYED", !isExchangeClosed("FOREX"), true,
+                                "Indicative FX quote refreshed " + (!refreshed.isBlank() ? refreshed : "recently") + ".",
+                                Instant.now(), Instant.now()
                         );
+                        return new ProviderFetchOutcome(q, null, null);
                     }
                 }
-                return null;
+                return new ProviderFetchOutcome(null, "UNAVAILABLE", "Alpha Vantage FX quote missing for " + sym);
             }
 
             String url = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol="
-                    + entry.alphaVantageSymbol() + "&apikey=" + alphaVantageKey.trim();
+                    + sym + "&apikey=" + alphaVantageKey.trim();
             ResponseEntity<String> res = restTemplate.getForEntity(url, String.class);
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 JsonNode root = objectMapper.readTree(res.getBody());
-                if (root.has("Note") || root.has("Information") || root.has("Error Message")) {
-                    log.warn("Alpha Vantage notice for {}: rate limit or unsupported symbol", entry.symbol());
-                    return null;
+                if (root.has("Note") || root.has("Information")) {
+                    return new ProviderFetchOutcome(null, "RATE_LIMITED", "Alpha Vantage API rate limit / daily quota reached.");
+                }
+                if (root.has("Error Message")) {
+                    return new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
+                            "Alpha Vantage does not recognize symbol " + sym + ".");
                 }
                 JsonNode quote = root.path("Global Quote");
                 String priceStr = quote.path("05. price").asText("");
@@ -273,52 +469,28 @@ public class MarketDataProviderImpl implements MarketDataProvider {
                     BigDecimal chg = prev.compareTo(BigDecimal.ZERO) > 0
                             ? price.subtract(prev).divide(prev, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)
                             : BigDecimal.ZERO;
-                    boolean closedOrHoliday = isExchangeClosed(entry.marketCategory(), latestDay);
+                    boolean closedOrHoliday = isExchangeClosed(entry.marketCategory());
                     String status = closedOrHoliday ? "MARKET_CLOSED" : "LIVE_DELAYED";
                     String note = closedOrHoliday
-                            ? "Exchange currently closed or weekend/holiday; using latest settled close (" + latestDay + ") from Alpha Vantage."
+                            ? "Exchange currently closed (" + entry.exchange() + "); using latest settled close (" + latestDay + ") from Alpha Vantage."
                             : "Alpha Vantage Global Quote (" + (!latestDay.isBlank() ? latestDay : "delayed feed") + ").";
-                    return new CachedLiveQuote(price, prev, chg, "Alpha Vantage Global Quote", status, note, Instant.now());
+                    CachedLiveQuote q = new CachedLiveQuote(
+                            price, prev, chg, "Alpha Vantage Global Quote (" + sym + ")",
+                            status, !closedOrHoliday, true, note, Instant.now(), Instant.now()
+                    );
+                    return new ProviderFetchOutcome(q, null, null);
                 }
+                return new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
+                        "Alpha Vantage returned no quote data for " + sym + ".");
             }
         } catch (Exception ex) {
-            log.warn("Alpha Vantage fetch failed for {}: {}", entry.symbol(), ex.getMessage());
+            log.warn("Alpha Vantage fetch failed for {}: {}", sym, ex.getMessage());
+            return new ProviderFetchOutcome(null, "UNAVAILABLE", "Alpha Vantage connection error: " + ex.getMessage());
         }
-        return null;
+        return new ProviderFetchOutcome(null, "UNAVAILABLE", "Alpha Vantage unavailable.");
     }
 
-    private CachedLiveQuote fetchFromTwelveData(CatalogEntry entry) {
-        try {
-            String url = "https://api.twelvedata.com/quote?symbol=" + entry.twelveDataSymbol() + "&apikey=" + twelveDataKey.trim();
-            ResponseEntity<String> res = restTemplate.getForEntity(url, String.class);
-            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
-                JsonNode root = objectMapper.readTree(res.getBody());
-                if (root.has("status") && "error".equalsIgnoreCase(root.path("status").asText())) {
-                    return null;
-                }
-                String closeStr = root.path("close").asText("");
-                String prevStr = root.path("previous_close").asText("");
-                boolean isMarketOpen = root.path("is_market_open").asBoolean(false);
-                if (!closeStr.isBlank()) {
-                    BigDecimal price = new BigDecimal(closeStr).setScale(2, RoundingMode.HALF_UP);
-                    BigDecimal prev = !prevStr.isBlank() ? new BigDecimal(prevStr).setScale(2, RoundingMode.HALF_UP) : price;
-                    BigDecimal chg = prev.compareTo(BigDecimal.ZERO) > 0
-                            ? price.subtract(prev).divide(prev, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)
-                            : BigDecimal.ZERO;
-                    String status = isMarketOpen ? "LIVE_DELAYED" : "MARKET_CLOSED";
-                    String note = isMarketOpen
-                            ? "Twelve Data quote feed (market session active; simulated fill)."
-                            : "Exchange closed; using latest closing quote from Twelve Data.";
-                    return new CachedLiveQuote(price, prev, chg, "Twelve Data Quote Feed", status, note, Instant.now());
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("Twelve Data fetch failed for {}: {}", entry.symbol(), ex.getMessage());
-        }
-        return null;
-    }
-
-    private static boolean isExchangeClosed(String marketCategory, String latestTradingDay) {
+    private static boolean isExchangeClosed(String marketCategory) {
         if ("FOREX".equalsIgnoreCase(marketCategory)) {
             DayOfWeek dow = LocalDate.now(ZoneOffset.UTC).getDayOfWeek();
             return dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY;
@@ -351,16 +523,16 @@ public class MarketDataProviderImpl implements MarketDataProvider {
     }
 
     private MarketInstrument enrichRiskInstrumentWithOptionalLiveQuote(MarketInstrument base) {
-        if (!hasKey(alphaVantageKey) || !"STOCK".equalsIgnoreCase(base.assetType())) {
+        if (!isLiveMarketDataConfigured() || !"STOCK".equalsIgnoreCase(base.assetType())) {
             return base;
         }
         CatalogEntry entry = TRADING_CATALOG.stream()
                 .filter(e -> e.symbol().equalsIgnoreCase(base.symbol()))
                 .findFirst().orElse(null);
         if (entry == null) return base;
-        CachedLiveQuote cached = fetchLiveQuote(entry);
-        if (cached != null) {
-            return withLiveQuote(base, cached);
+        ProviderFetchOutcome outcome = fetchLiveQuoteOutcome(entry);
+        if (outcome.quote() != null) {
+            return withLiveQuote(base, outcome.quote());
         }
         return base;
     }
@@ -380,14 +552,16 @@ public class MarketDataProviderImpl implements MarketDataProvider {
                 // NSE Stocks & ETFs
                 new CatalogEntry("RELIANCE", "NSE:RELIANCE", "NSE", "Reliance Industries Ltd.", "STOCK", "NSE", "Energy & Telecom", "INR", "RELIANCE.BSE", "RELIANCE:NSE", true),
                 new CatalogEntry("TCS", "NSE:TCS", "NSE", "Tata Consultancy Services Ltd.", "STOCK", "NSE", "IT Services", "INR", "TCS.BSE", "TCS:NSE", true),
-                new CatalogEntry("HDFCBANK", "NSE:HDFCBANK", "NSE", "HDFC Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", "HDFCBANK.BSE", "HDFCBANK:NSE", true),
                 new CatalogEntry("INFY", "NSE:INFY", "NSE", "Infosys Ltd.", "STOCK", "NSE", "IT Services", "INR", "INFY.BSE", "INFY:NSE", true),
+                new CatalogEntry("HDFCBANK", "NSE:HDFCBANK", "NSE", "HDFC Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", "HDFCBANK.BSE", "HDFCBANK:NSE", true),
                 new CatalogEntry("ICICIBANK", "NSE:ICICIBANK", "NSE", "ICICI Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", "ICICIBANK.BSE", "ICICIBANK:NSE", true),
-                new CatalogEntry("ITC", "NSE:ITC", "NSE", "ITC Ltd.", "STOCK", "NSE", "FMCG & Consumer", "INR", "ITC.BSE", "ITC:NSE", true),
                 new CatalogEntry("SBIN", "NSE:SBIN", "NSE", "State Bank of India", "STOCK", "NSE", "PSU Banking", "INR", "SBIN.BSE", "SBIN:NSE", true),
+                new CatalogEntry("ITC", "NSE:ITC", "NSE", "ITC Ltd.", "STOCK", "NSE", "FMCG & Consumer", "INR", "ITC.BSE", "ITC:NSE", true),
                 new CatalogEntry("TATAMOTORS", "NSE:TATAMOTORS", "NSE", "Tata Motors Ltd.", "STOCK", "NSE", "Automobiles", "INR", "TATAMOTORS.BSE", "TATAMOTORS:NSE", true),
                 new CatalogEntry("SUNPHARMA", "NSE:SUNPHARMA", "NSE", "Sun Pharmaceutical Industries", "STOCK", "NSE", "Healthcare", "INR", "SUNPHARMA.BSE", "SUNPHARMA:NSE", true),
                 new CatalogEntry("LT", "NSE:LT", "NSE", "Larsen & Toubro Ltd.", "STOCK", "NSE", "Infrastructure", "INR", "LT.BSE", "LT:NSE", true),
+                new CatalogEntry("WIPRO", "NSE:WIPRO", "NSE", "Wipro Ltd.", "STOCK", "NSE", "IT Services", "INR", "WIPRO.BSE", "WIPRO:NSE", true),
+                new CatalogEntry("BHARTIARTL", "NSE:BHARTIARTL", "NSE", "Bharti Airtel Ltd.", "STOCK", "NSE", "Telecom", "INR", "BHARTIARTL.BSE", "BHARTIARTL:NSE", true),
                 new CatalogEntry("NIFTYBEES", "NSE:NIFTYBEES", "NSE", "Nippon India ETF Nifty 50 BeES", "ETF", "NSE", "Broad Market Index ETF", "INR", "NIFTYBEES.BSE", "NIFTYBEES:NSE", true),
                 new CatalogEntry("GOLDBEES", "NSE:GOLDBEES", "NSE", "Nippon India ETF Gold BeES", "ETF", "NSE", "Gold Commodity ETF", "INR", "GOLDBEES.BSE", "GOLDBEES:NSE", true),
                 new CatalogEntry("JUNIORBEES", "NSE:JUNIORBEES", "NSE", "Nippon India ETF Nifty Next 50", "ETF", "NSE", "Large/Mid Index ETF", "INR", "JUNIORBEES.BSE", "JUNIORBEES:NSE", true),

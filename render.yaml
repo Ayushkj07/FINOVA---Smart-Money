@@ -42,3 +42,11 @@ services:
         value: gemini-3.1-flash-lite
       - key: GEMINI_API_KEY
         sync: false
+      - key: TWELVE_DATA_API_KEY
+        sync: false # Official market data API key for Virtual Trading quotes
+      - key: MARKET_DATA_API_KEY
+        sync: false # Optional Alpha Vantage API key for Virtual Trading quotes
+      - key: MARKET_DATA_MAX_QUOTE_AGE_MINUTES
+        value: "120"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # Vercel frontend origin(s), e.g. https://finova-smart-money.vercel.app

@@ -67,6 +67,7 @@ app:
   market:
     alpha-vantage-key: ${MARKET_DATA_API_KEY:}
     twelve-data-key: ${TWELVE_DATA_API_KEY:}
+    max-quote-age-minutes: ${MARKET_DATA_MAX_QUOTE_AGE_MINUTES:120}
   upload:
     dir: ${UPLOAD_DIR:./uploads}
     max-file-bytes: ${MAX_UPLOAD_BYTES:5242880}

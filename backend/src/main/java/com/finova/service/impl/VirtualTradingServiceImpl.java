@@ -69,7 +69,7 @@ public class VirtualTradingServiceImpl implements VirtualTradingService {
                 p.cashBalance(), p.initialCapital(), p.investedAmount(), p.holdingsValue(),
                 p.totalPortfolioValue(), p.unrealizedPnl(), p.realizedPnl(),
                 p.totalPnl(), p.totalReturnPct(), p.resetCount(),
-                p.liveMarketDataConfigured(), p.marketDataStatusMessage()
+                p.liveMarketDataConfigured(), p.configuredProviderName(), p.marketDataStatusMessage()
         );
     }
 
@@ -489,6 +489,7 @@ public class VirtualTradingServiceImpl implements VirtualTradingService {
                 totalReturnPct,
                 p.getResetCount() != null ? p.getResetCount() : 0,
                 providerConfigured,
+                marketDataProvider.getConfiguredProviderName(),
                 providerMsg,
                 holdingDtos,
                 openOrderDtos,
@@ -537,11 +538,11 @@ public class VirtualTradingServiceImpl implements VirtualTradingService {
 
     private TradingInstrumentDto toInstrumentDto(MarketDataProvider.TradingInstrument inst) {
         return new TradingInstrumentDto(
-                inst.symbol(), inst.tradingViewSymbol(), inst.exchange(), inst.name(),
+                inst.symbol(), inst.tradingViewSymbol(), inst.exchange(), inst.providerSymbol(), inst.name(),
                 inst.assetType(), inst.marketCategory(), inst.sector(), inst.currency(),
                 inst.livePrice(), inst.previousClose(), inst.changePct(),
-                inst.quoteStatus(), inst.marketStatusNote(), inst.dataSource(),
-                inst.quoteTimestamp(), inst.executionAllowed()
+                inst.quoteStatus(), inst.marketOpen(), inst.delayed(), inst.marketStatusNote(),
+                inst.dataSource(), inst.quoteTimestamp(), inst.executionAllowed()
         );
     }
 
