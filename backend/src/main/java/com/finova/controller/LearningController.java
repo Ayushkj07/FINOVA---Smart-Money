@@ -45,7 +45,8 @@ public class LearningController {
     }
 
     @GetMapping("/link-health")
-    @Operation(summary = "Get Link Health Monitor dashboard summary and verification statuses")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Get Link Health Monitor dashboard summary and verification statuses (Admin only)")
     public ResponseEntity<LinkHealthSummaryDto> getLinkHealth() {
         return ResponseEntity.ok(linkService.getLinkHealthSummary());
     }

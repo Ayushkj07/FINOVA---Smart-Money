@@ -50,13 +50,17 @@ public class GoogleIntegrationController {
     }
 
     @GetMapping("/connect")
-    @Operation(summary = "Generate Google OAuth authorization URL for incremental authorization")
+    @Operation(summary = "Generate Google OAuth authorization URL for sign-in or incremental authorization")
     public ResponseEntity<GoogleConnectResponse> getConnectUrl(
             @AuthenticationPrincipal UserPrincipal userPrincipal,
             @RequestParam(defaultValue = "AUTH") String service,
             @RequestParam(required = false) String redirectUri) {
+        String normService = service != null ? service.trim().toUpperCase() : "AUTH";
+        if (!"AUTH".equals(normService) && userPrincipal == null) {
+            throw new com.finova.exception.UnauthorizedException("Authentication required to connect Google " + normService);
+        }
         Long userId = userPrincipal != null ? userPrincipal.getId() : null;
-        return ResponseEntity.ok(googleOAuthService.getAuthorizationUrl(userId, service, redirectUri));
+        return ResponseEntity.ok(googleOAuthService.getAuthorizationUrl(userId, normService, redirectUri));
     }
 
     @PostMapping("/callback")
@@ -99,7 +103,8 @@ public class GoogleIntegrationController {
     }
 
     @PostMapping("/config")
-    @Operation(summary = "Update Google OAuth credentials dynamically at runtime")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Update Google OAuth credentials dynamically at runtime (Admin only)")
     public ResponseEntity<Map<String, String>> updateConfig(@RequestBody Map<String, String> payload) {
         String newClientId = payload.get("clientId");
         String newClientSecret = payload.get("clientSecret");

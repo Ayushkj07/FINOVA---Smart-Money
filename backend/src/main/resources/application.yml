@@ -56,7 +56,7 @@ app:
     expiration-ms: 86400000 # 24 hours
     refresh-expiration-ms: 604800000 # 7 days
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://localhost:8080}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://finova-smart-money.vercel.app,http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://localhost:8080}
   gemini:
     enabled: ${GEMINI_ENABLED:true}
     api-key: ${GEMINI_API_KEY:}

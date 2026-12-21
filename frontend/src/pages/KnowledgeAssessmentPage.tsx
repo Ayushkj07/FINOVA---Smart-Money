@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Award, Clock, CheckCircle2, XCircle, BookOpen, History } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { educationApi } from '../services/api';
+import { educationApi, getApiErrorMessage } from '../services/api';
 
 export const KnowledgeAssessmentPage: React.FC = () => {
   const [assessments, setAssessments] = useState<any[]>([]);
@@ -12,8 +12,10 @@ export const KnowledgeAssessmentPage: React.FC = () => {
   const [selections, setSelections] = useState<Record<string, number>>({});
   const [result, setResult] = useState<any | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadData = async () => {
+    setError(null);
     try {
       const [qRes, hRes] = await Promise.all([
         educationApi.getQuizzes(true),
@@ -21,7 +23,9 @@ export const KnowledgeAssessmentPage: React.FC = () => {
       ]);
       setAssessments(qRes.data || []);
       setHistory(hRes.data || []);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load assessments from backend.'));
+    }
   };
 
   useEffect(() => {
@@ -55,10 +59,13 @@ export const KnowledgeAssessmentPage: React.FC = () => {
     setSubmitting(true);
     const totalLimit = active.timeLimitSeconds || 420;
     const elapsed = timedMode ? (autoTimeout ? totalLimit : Math.max(1, totalLimit - secondsLeft)) : 0;
+    setError(null);
     try {
       const res = await educationApi.submitQuiz(active.id, selections, timedMode, elapsed);
       setResult(res.data);
       await loadData();
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to submit assessment.'));
     } finally {
       setSubmitting(false);
     }
@@ -88,6 +95,12 @@ export const KnowledgeAssessmentPage: React.FC = () => {
           <span>Timed Mode</span>
         </label>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-medium">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {assessments.map((q) => (

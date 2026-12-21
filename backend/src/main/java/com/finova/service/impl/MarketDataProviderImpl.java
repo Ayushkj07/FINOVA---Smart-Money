@@ -70,6 +70,7 @@ public class MarketDataProviderImpl implements MarketDataProvider {
             String currency,
             String alphaVantageSymbol,
             String twelveDataSymbol,
+            String twelveDataExchange,
             boolean tradable
     ) {}
 
@@ -169,11 +170,12 @@ public class MarketDataProviderImpl implements MarketDataProvider {
     private CatalogEntry resolveCatalogEntry(String rawInput) {
         String raw = rawInput.trim().toUpperCase(Locale.ROOT);
         String bare = normalizeBareSymbol(raw);
+        boolean hasExplicitExchangePrefix = raw.contains(":") || raw.endsWith(".NSE") || raw.endsWith(".BSE");
 
         Optional<CatalogEntry> exact = TRADING_CATALOG.stream()
                 .filter(e -> e.symbol().equalsIgnoreCase(raw)
                         || e.tradingViewSymbol().equalsIgnoreCase(raw)
-                        || e.symbol().equalsIgnoreCase(bare))
+                        || (!hasExplicitExchangePrefix && e.symbol().equalsIgnoreCase(bare)))
                 .findFirst();
         if (exact.isPresent()) {
             return exact.get();
@@ -206,30 +208,41 @@ public class MarketDataProviderImpl implements MarketDataProvider {
             default -> "NSE";
         };
         String currency = ("US".equals(marketCat) || "FOREX".equals(marketCat)) ? "USD" : "INR";
-        String tdSym = switch (marketCat) {
-            case "NSE" -> ticker + ":NSE";
-            case "BSE" -> ticker + ":BSE";
-            case "US" -> ticker;
-            case "FOREX" -> ticker.length() == 6 ? ticker.substring(0, 3) + "/" + ticker.substring(3) : ticker;
-            default -> ticker + ":NSE";
+        String tdSym = "FOREX".equals(marketCat) && ticker.length() == 6
+                ? ticker.substring(0, 3) + "/" + ticker.substring(3)
+                : ticker;
+        String tdExch = switch (marketCat) {
+            case "NSE" -> "NSE";
+            case "BSE" -> "BSE";
+            case "US" -> exchange;
+            default -> null;
         };
+        // Strictly do NOT route NSE equities to Alpha Vantage .BSE (avoids mixing BSE prices onto NSE orders)
         String avSym = switch (marketCat) {
-            case "NSE", "BSE" -> ticker + ".BSE";
+            case "BSE" -> ticker + ".BSE";
             case "US" -> ticker;
             case "FOREX" -> ticker.length() == 6 ? ticker.substring(0, 3) + "/" + ticker.substring(3) : ticker;
-            default -> ticker + ".BSE";
+            default -> null;
         };
         return new CatalogEntry(
                 ticker, tvSym, exchange, ticker + " (" + exchange + ")",
                 "FOREX".equals(marketCat) ? "FOREX" : "STOCK",
-                marketCat, "Equity / Market Security", currency, avSym, tdSym, true
+                marketCat, "Equity / Market Security", currency, avSym, tdSym, tdExch, true
         );
     }
 
     private String preferredProviderSymbol(CatalogEntry entry) {
-        if (hasKey(twelveDataKey) && entry.twelveDataSymbol() != null) return entry.twelveDataSymbol();
-        if (hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) return entry.alphaVantageSymbol();
-        return entry.twelveDataSymbol() != null ? entry.twelveDataSymbol() : entry.tradingViewSymbol();
+        if (hasKey(twelveDataKey) && entry.twelveDataSymbol() != null) {
+            return entry.twelveDataExchange() != null
+                    ? entry.twelveDataSymbol() + ":" + entry.twelveDataExchange()
+                    : entry.twelveDataSymbol();
+        }
+        if (hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) {
+            return entry.alphaVantageSymbol();
+        }
+        return entry.twelveDataExchange() != null
+                ? entry.twelveDataSymbol() + ":" + entry.twelveDataExchange()
+                : entry.tradingViewSymbol();
     }
 
     private TradingInstrument toTradingInstrument(CatalogEntry entry, boolean fetchLiveIfConfigured) {
@@ -316,7 +329,8 @@ public class MarketDataProviderImpl implements MarketDataProvider {
     }
 
     private ProviderFetchOutcome fetchLiveQuoteOutcome(CatalogEntry entry) {
-        CachedLiveQuote cached = liveCache.get(entry.symbol());
+        String cacheKey = entry.tradingViewSymbol();
+        CachedLiveQuote cached = liveCache.get(cacheKey);
         if (cached != null && cached.fetchedAt().isAfter(Instant.now().minusSeconds(120))) {
             return new ProviderFetchOutcome(cached, null, null);
         }
@@ -325,35 +339,64 @@ public class MarketDataProviderImpl implements MarketDataProvider {
         if (hasKey(twelveDataKey) && entry.twelveDataSymbol() != null) {
             lastOutcome = fetchFromTwelveData(entry);
             if (lastOutcome.quote() != null) {
-                liveCache.put(entry.symbol(), lastOutcome.quote());
+                liveCache.put(cacheKey, lastOutcome.quote());
                 return lastOutcome;
             }
         }
         if (hasKey(alphaVantageKey) && entry.alphaVantageSymbol() != null) {
             ProviderFetchOutcome avOutcome = fetchFromAlphaVantage(entry);
             if (avOutcome.quote() != null) {
-                liveCache.put(entry.symbol(), avOutcome.quote());
+                liveCache.put(cacheKey, avOutcome.quote());
                 return avOutcome;
             }
             if (lastOutcome == null) lastOutcome = avOutcome;
         }
-        return lastOutcome != null ? lastOutcome
-                : new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
-                "Symbol " + entry.tradingViewSymbol() + " is not mapped on the active market-data provider.");
+        if (lastOutcome != null) {
+            return lastOutcome;
+        }
+        if ("NSE".equalsIgnoreCase(entry.exchange()) && !hasKey(twelveDataKey) && hasKey(alphaVantageKey)) {
+            return new ProviderFetchOutcome(null, "PROVIDER_EXCHANGE_UNSUPPORTED",
+                    "Alpha Vantage does not support direct NSE exchange feeds (NSE:" + entry.symbol()
+                            + "). Configure TWELVE_DATA_API_KEY for NSE or select a BSE listing (e.g. BSE:RELIANCE).");
+        }
+        return new ProviderFetchOutcome(null, "INVALID_SYMBOL",
+                "Symbol " + entry.tradingViewSymbol() + " is not mapped on the configured market-data provider.");
     }
 
     private ProviderFetchOutcome fetchFromTwelveData(CatalogEntry entry) {
         String sym = entry.twelveDataSymbol();
+        String exch = entry.twelveDataExchange();
+        String displaySym = exch != null ? sym + ":" + exch : sym;
         try {
-            String url = "https://api.twelvedata.com/quote?symbol=" + sym + "&apikey=" + twelveDataKey.trim();
-            ResponseEntity<String> res = restTemplate.getForEntity(url, String.class);
+            StringBuilder urlBuilder = new StringBuilder("https://api.twelvedata.com/quote?symbol=")
+                    .append(sym);
+            if (exch != null && !exch.isBlank()) {
+                urlBuilder.append("&exchange=").append(exch);
+            }
+            urlBuilder.append("&apikey=").append(twelveDataKey.trim());
+
+            ResponseEntity<String> res = restTemplate.getForEntity(urlBuilder.toString(), String.class);
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 JsonNode root = objectMapper.readTree(res.getBody());
                 if (root.has("status") && "error".equalsIgnoreCase(root.path("status").asText())) {
                     int code = root.path("code").asInt(400);
                     String msg = root.path("message").asText("Twelve Data error");
-                    return classifyTwelveDataError(code, msg, sym, entry.exchange());
+                    return classifyTwelveDataError(code, msg, displaySym, entry.exchange());
                 }
+
+                // Validate returned instrument metadata (exchange & currency integrity)
+                String returnedExchange = root.path("exchange").asText("");
+                String returnedCurrency = root.path("currency").asText("");
+                String returnedSym = root.path("symbol").asText("");
+                if (exch != null && !returnedExchange.isBlank() && !isExchangeCompatible(exch, returnedExchange)) {
+                    return new ProviderFetchOutcome(null, "EXCHANGE_MISMATCH",
+                            "Provider returned unexpected exchange '" + returnedExchange + "' for requested " + exch + " instrument " + sym + ".");
+                }
+                if (entry.currency() != null && !returnedCurrency.isBlank() && !entry.currency().equalsIgnoreCase(returnedCurrency)) {
+                    return new ProviderFetchOutcome(null, "EXCHANGE_MISMATCH",
+                            "Provider returned currency '" + returnedCurrency + "' instead of expected " + entry.currency() + " for " + displaySym + ".");
+                }
+
                 String closeStr = root.path("close").asText("");
                 String prevStr = root.path("previous_close").asText("");
                 String pctStr = root.path("percent_change").asText("");
@@ -373,25 +416,36 @@ public class MarketDataProviderImpl implements MarketDataProvider {
                                 ? price.subtract(prev).divide(prev, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)
                                 : BigDecimal.ZERO;
                     }
+                    String metaLabel = !returnedSym.isBlank() ? returnedSym + (!returnedExchange.isBlank() ? ":" + returnedExchange : "") : displaySym;
                     String status = isMarketOpen ? "LIVE_DELAYED" : "MARKET_CLOSED";
                     String note = isMarketOpen
-                            ? "Twelve Data quote feed for " + sym + (dtStr.isBlank() ? "" : " (" + dtStr + ")") + " — delayed/indicative paper execution."
+                            ? "Twelve Data quote feed for " + metaLabel + (dtStr.isBlank() ? "" : " (" + dtStr + ")") + " — delayed/indicative session."
                             : "Market closed (" + entry.exchange() + "); using settled close " + (!dtStr.isBlank() ? "(" + dtStr + ") " : "") + "from Twelve Data.";
                     CachedLiveQuote q = new CachedLiveQuote(
-                            price, prev, chg, "Twelve Data (" + sym + ")",
+                            price, prev, chg, "Twelve Data (" + metaLabel + ")",
                             status, isMarketOpen, true, note, qTimestamp, Instant.now()
                     );
                     return new ProviderFetchOutcome(q, null, null);
                 }
-                return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data returned an empty quote for " + sym + ".");
+                return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data returned an empty quote for " + displaySym + ".");
             }
         } catch (HttpClientErrorException httpEx) {
-            return classifyTwelveDataError(httpEx.getStatusCode().value(), httpEx.getResponseBodyAsString(), sym, entry.exchange());
+            return classifyTwelveDataError(httpEx.getStatusCode().value(), httpEx.getResponseBodyAsString(), displaySym, entry.exchange());
         } catch (Exception ex) {
-            log.warn("Twelve Data request failed for {}: {}", sym, ex.getMessage());
+            log.warn("Twelve Data request failed for {}: {}", displaySym, ex.getMessage());
             return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data connection failed: " + ex.getMessage());
         }
         return new ProviderFetchOutcome(null, "UNAVAILABLE", "Twelve Data returned no response.");
+    }
+
+    private static boolean isExchangeCompatible(String expectedExch, String returnedExch) {
+        String exp = expectedExch.trim().toUpperCase(Locale.ROOT);
+        String ret = returnedExch.trim().toUpperCase(Locale.ROOT);
+        if (ret.contains(exp)) return true;
+        if ("NSE".equals(exp) && ret.contains("XNSE")) return true;
+        if ("BSE".equals(exp) && ret.contains("XBOM")) return true;
+        if ("NASDAQ".equals(exp) && ret.contains("XNAS")) return true;
+        return "NYSE".equals(exp) && ret.contains("XNYS");
     }
 
     private ProviderFetchOutcome classifyTwelveDataError(int code, String rawMsg, String sym, String exchange) {
@@ -408,9 +462,9 @@ public class MarketDataProviderImpl implements MarketDataProvider {
             return new ProviderFetchOutcome(null, "RATE_LIMITED",
                     "Twelve Data API rate limit / credit quota exceeded. Retry in a minute.");
         }
-        if (code == 404 || lower.contains("not found") || lower.contains("invalid symbol")) {
-            return new ProviderFetchOutcome(null, "SYMBOL_UNSUPPORTED",
-                    "Symbol " + sym + " is not supported on Twelve Data.");
+        if (code == 404 || code == 400 || lower.contains("not found") || lower.contains("invalid symbol") || lower.contains("missing or invalid")) {
+            return new ProviderFetchOutcome(null, "INVALID_SYMBOL",
+                    "Symbol " + sym + " was rejected as an invalid or unrecognized symbol by Twelve Data.");
         }
         return new ProviderFetchOutcome(null, "UNAVAILABLE",
                 "Twelve Data quote unavailable for " + sym + ": " + (rawMsg != null ? rawMsg : "HTTP " + code));
@@ -549,42 +603,46 @@ public class MarketDataProviderImpl implements MarketDataProvider {
 
     private static List<CatalogEntry> buildTradingCatalog() {
         return List.of(
-                // NSE Stocks & ETFs
-                new CatalogEntry("RELIANCE", "NSE:RELIANCE", "NSE", "Reliance Industries Ltd.", "STOCK", "NSE", "Energy & Telecom", "INR", "RELIANCE.BSE", "RELIANCE:NSE", true),
-                new CatalogEntry("TCS", "NSE:TCS", "NSE", "Tata Consultancy Services Ltd.", "STOCK", "NSE", "IT Services", "INR", "TCS.BSE", "TCS:NSE", true),
-                new CatalogEntry("INFY", "NSE:INFY", "NSE", "Infosys Ltd.", "STOCK", "NSE", "IT Services", "INR", "INFY.BSE", "INFY:NSE", true),
-                new CatalogEntry("HDFCBANK", "NSE:HDFCBANK", "NSE", "HDFC Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", "HDFCBANK.BSE", "HDFCBANK:NSE", true),
-                new CatalogEntry("ICICIBANK", "NSE:ICICIBANK", "NSE", "ICICI Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", "ICICIBANK.BSE", "ICICIBANK:NSE", true),
-                new CatalogEntry("SBIN", "NSE:SBIN", "NSE", "State Bank of India", "STOCK", "NSE", "PSU Banking", "INR", "SBIN.BSE", "SBIN:NSE", true),
-                new CatalogEntry("ITC", "NSE:ITC", "NSE", "ITC Ltd.", "STOCK", "NSE", "FMCG & Consumer", "INR", "ITC.BSE", "ITC:NSE", true),
-                new CatalogEntry("TATAMOTORS", "NSE:TATAMOTORS", "NSE", "Tata Motors Ltd.", "STOCK", "NSE", "Automobiles", "INR", "TATAMOTORS.BSE", "TATAMOTORS:NSE", true),
-                new CatalogEntry("SUNPHARMA", "NSE:SUNPHARMA", "NSE", "Sun Pharmaceutical Industries", "STOCK", "NSE", "Healthcare", "INR", "SUNPHARMA.BSE", "SUNPHARMA:NSE", true),
-                new CatalogEntry("LT", "NSE:LT", "NSE", "Larsen & Toubro Ltd.", "STOCK", "NSE", "Infrastructure", "INR", "LT.BSE", "LT:NSE", true),
-                new CatalogEntry("WIPRO", "NSE:WIPRO", "NSE", "Wipro Ltd.", "STOCK", "NSE", "IT Services", "INR", "WIPRO.BSE", "WIPRO:NSE", true),
-                new CatalogEntry("BHARTIARTL", "NSE:BHARTIARTL", "NSE", "Bharti Airtel Ltd.", "STOCK", "NSE", "Telecom", "INR", "BHARTIARTL.BSE", "BHARTIARTL:NSE", true),
-                new CatalogEntry("NIFTYBEES", "NSE:NIFTYBEES", "NSE", "Nippon India ETF Nifty 50 BeES", "ETF", "NSE", "Broad Market Index ETF", "INR", "NIFTYBEES.BSE", "NIFTYBEES:NSE", true),
-                new CatalogEntry("GOLDBEES", "NSE:GOLDBEES", "NSE", "Nippon India ETF Gold BeES", "ETF", "NSE", "Gold Commodity ETF", "INR", "GOLDBEES.BSE", "GOLDBEES:NSE", true),
-                new CatalogEntry("JUNIORBEES", "NSE:JUNIORBEES", "NSE", "Nippon India ETF Nifty Next 50", "ETF", "NSE", "Large/Mid Index ETF", "INR", "JUNIORBEES.BSE", "JUNIORBEES:NSE", true),
-                // BSE Listings
-                new CatalogEntry("RELIANCE_BSE", "BSE:RELIANCE", "BSE", "Reliance Industries Ltd. (BSE)", "STOCK", "BSE", "Energy & Telecom", "INR", "RELIANCE.BSE", "RELIANCE:BSE", true),
-                new CatalogEntry("TCS_BSE", "BSE:TCS", "BSE", "Tata Consultancy Services (BSE)", "STOCK", "BSE", "IT Services", "INR", "TCS.BSE", "TCS:BSE", true),
+                // NSE Stocks & ETFs (direct NSE exchange identifiers; NEVER mapped to .BSE on Alpha Vantage)
+                new CatalogEntry("RELIANCE", "NSE:RELIANCE", "NSE", "Reliance Industries Ltd.", "STOCK", "NSE", "Energy & Telecom", "INR", null, "RELIANCE", "NSE", true),
+                new CatalogEntry("TCS", "NSE:TCS", "NSE", "Tata Consultancy Services Ltd.", "STOCK", "NSE", "IT Services", "INR", null, "TCS", "NSE", true),
+                new CatalogEntry("INFY", "NSE:INFY", "NSE", "Infosys Ltd.", "STOCK", "NSE", "IT Services", "INR", null, "INFY", "NSE", true),
+                new CatalogEntry("HDFCBANK", "NSE:HDFCBANK", "NSE", "HDFC Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", null, "HDFCBANK", "NSE", true),
+                new CatalogEntry("ICICIBANK", "NSE:ICICIBANK", "NSE", "ICICI Bank Ltd.", "STOCK", "NSE", "Banking & Finance", "INR", null, "ICICIBANK", "NSE", true),
+                new CatalogEntry("SBIN", "NSE:SBIN", "NSE", "State Bank of India", "STOCK", "NSE", "PSU Banking", "INR", null, "SBIN", "NSE", true),
+                new CatalogEntry("ITC", "NSE:ITC", "NSE", "ITC Ltd.", "STOCK", "NSE", "FMCG & Consumer", "INR", null, "ITC", "NSE", true),
+                new CatalogEntry("TATAMOTORS", "NSE:TATAMOTORS", "NSE", "Tata Motors Ltd.", "STOCK", "NSE", "Automobiles", "INR", null, "TATAMOTORS", "NSE", true),
+                new CatalogEntry("SUNPHARMA", "NSE:SUNPHARMA", "NSE", "Sun Pharmaceutical Industries", "STOCK", "NSE", "Healthcare", "INR", null, "SUNPHARMA", "NSE", true),
+                new CatalogEntry("LT", "NSE:LT", "NSE", "Larsen & Toubro Ltd.", "STOCK", "NSE", "Infrastructure", "INR", null, "LT", "NSE", true),
+                new CatalogEntry("WIPRO", "NSE:WIPRO", "NSE", "Wipro Ltd.", "STOCK", "NSE", "IT Services", "INR", null, "WIPRO", "NSE", true),
+                new CatalogEntry("BHARTIARTL", "NSE:BHARTIARTL", "NSE", "Bharti Airtel Ltd.", "STOCK", "NSE", "Telecom", "INR", null, "BHARTIARTL", "NSE", true),
+                new CatalogEntry("NIFTYBEES", "NSE:NIFTYBEES", "NSE", "Nippon India ETF Nifty 50 BeES", "ETF", "NSE", "Broad Market Index ETF", "INR", null, "NIFTYBEES", "NSE", true),
+                new CatalogEntry("GOLDBEES", "NSE:GOLDBEES", "NSE", "Nippon India ETF Gold BeES", "ETF", "NSE", "Gold Commodity ETF", "INR", null, "GOLDBEES", "NSE", true),
+                new CatalogEntry("JUNIORBEES", "NSE:JUNIORBEES", "NSE", "Nippon India ETF Nifty Next 50", "ETF", "NSE", "Large/Mid Index ETF", "INR", null, "JUNIORBEES", "NSE", true),
+                // BSE Listings (explicit BSE exchange suffix/identifier)
+                new CatalogEntry("RELIANCE_BSE", "BSE:RELIANCE", "BSE", "Reliance Industries Ltd. (BSE)", "STOCK", "BSE", "Energy & Telecom", "INR", "RELIANCE.BSE", "RELIANCE", "BSE", true),
+                new CatalogEntry("TCS_BSE", "BSE:TCS", "BSE", "Tata Consultancy Services (BSE)", "STOCK", "BSE", "IT Services", "INR", "TCS.BSE", "TCS", "BSE", true),
+                new CatalogEntry("INFY_BSE", "BSE:INFY", "BSE", "Infosys Ltd. (BSE)", "STOCK", "BSE", "IT Services", "INR", "INFY.BSE", "INFY", "BSE", true),
+                new CatalogEntry("HDFCBANK_BSE", "BSE:HDFCBANK", "BSE", "HDFC Bank Ltd. (BSE)", "STOCK", "BSE", "Banking & Finance", "INR", "HDFCBANK.BSE", "HDFCBANK", "BSE", true),
+                new CatalogEntry("ICICIBANK_BSE", "BSE:ICICIBANK", "BSE", "ICICI Bank Ltd. (BSE)", "STOCK", "BSE", "Banking & Finance", "INR", "ICICIBANK.BSE", "ICICIBANK", "BSE", true),
+                new CatalogEntry("SBIN_BSE", "BSE:SBIN", "BSE", "State Bank of India (BSE)", "STOCK", "BSE", "PSU Banking", "INR", "SBIN.BSE", "SBIN", "BSE", true),
                 // International US Stocks
-                new CatalogEntry("AAPL", "NASDAQ:AAPL", "NASDAQ", "Apple Inc.", "STOCK", "US", "Consumer Tech", "USD", "AAPL", "AAPL", true),
-                new CatalogEntry("MSFT", "NASDAQ:MSFT", "NASDAQ", "Microsoft Corporation", "STOCK", "US", "Enterprise Cloud", "USD", "MSFT", "MSFT", true),
-                new CatalogEntry("NVDA", "NASDAQ:NVDA", "NASDAQ", "NVIDIA Corporation", "STOCK", "US", "Semiconductors", "USD", "NVDA", "NVDA", true),
-                new CatalogEntry("GOOGL", "NASDAQ:GOOGL", "NASDAQ", "Alphabet Inc.", "STOCK", "US", "Internet & AI", "USD", "GOOGL", "GOOGL", true),
+                new CatalogEntry("AAPL", "NASDAQ:AAPL", "NASDAQ", "Apple Inc.", "STOCK", "US", "Consumer Tech", "USD", "AAPL", "AAPL", "NASDAQ", true),
+                new CatalogEntry("MSFT", "NASDAQ:MSFT", "NASDAQ", "Microsoft Corporation", "STOCK", "US", "Enterprise Cloud", "USD", "MSFT", "MSFT", "NASDAQ", true),
+                new CatalogEntry("NVDA", "NASDAQ:NVDA", "NASDAQ", "NVIDIA Corporation", "STOCK", "US", "Semiconductors", "USD", "NVDA", "NVDA", "NASDAQ", true),
+                new CatalogEntry("GOOGL", "NASDAQ:GOOGL", "NASDAQ", "Alphabet Inc.", "STOCK", "US", "Internet & AI", "USD", "GOOGL", "GOOGL", "NASDAQ", true),
                 // Indices (Chart-Only via TradingView)
-                new CatalogEntry("NIFTY", "NSE:NIFTY", "NSE", "Nifty 50 Benchmark Index", "INDEX", "INDEX", "Indian Equity Index", "INR", null, null, false),
-                new CatalogEntry("BANKNIFTY", "NSE:BANKNIFTY", "NSE", "Nifty Bank Benchmark Index", "INDEX", "INDEX", "Indian Banking Index", "INR", null, null, false),
-                new CatalogEntry("SENSEX", "BSE:SENSEX", "BSE", "S&P BSE Sensex Index", "INDEX", "INDEX", "Indian Equity Index", "INR", null, null, false),
+                new CatalogEntry("NIFTY", "NSE:NIFTY", "NSE", "Nifty 50 Benchmark Index", "INDEX", "INDEX", "Indian Equity Index", "INR", null, null, null, false),
+                new CatalogEntry("BANKNIFTY", "NSE:BANKNIFTY", "NSE", "Nifty Bank Benchmark Index", "INDEX", "INDEX", "Indian Banking Index", "INR", null, null, null, false),
+                new CatalogEntry("SENSEX", "BSE:SENSEX", "BSE", "S&P BSE Sensex Index", "INDEX", "INDEX", "Indian Equity Index", "INR", null, null, null, false),
                 // Forex Pairs
-                new CatalogEntry("EURUSD", "FX:EURUSD", "FX", "EUR / USD Spot Pair", "FOREX", "FOREX", "Major FX Pair", "USD", "EUR/USD", "EUR/USD", true),
-                new CatalogEntry("USDINR", "FX:USDINR", "FX", "USD / INR Spot Pair", "FOREX", "FOREX", "INR Reference Rate", "INR", "USD/INR", "USD/INR", true),
-                new CatalogEntry("GBPUSD", "FX:GBPUSD", "FX", "GBP / USD Spot Pair", "FOREX", "FOREX", "Major FX Pair", "USD", "GBP/USD", "GBP/USD", true),
+                new CatalogEntry("EURUSD", "FX:EURUSD", "FX", "EUR / USD Spot Pair", "FOREX", "FOREX", "Major FX Pair", "USD", "EUR/USD", "EUR/USD", null, true),
+                new CatalogEntry("USDINR", "FX:USDINR", "FX", "USD / INR Spot Pair", "FOREX", "FOREX", "INR Reference Rate", "INR", "USD/INR", "USD/INR", null, true),
+                new CatalogEntry("GBPUSD", "FX:GBPUSD", "FX", "GBP / USD Spot Pair", "FOREX", "FOREX", "Major FX Pair", "USD", "GBP/USD", "GBP/USD", null, true),
                 // Commodities
-                new CatalogEntry("GOLD", "TVC:GOLD", "TVC", "Gold Spot (USD/oz)", "COMMODITY", "COMMODITY", "Precious Metals", "USD", null, "XAU/USD", true),
-                new CatalogEntry("SILVER", "TVC:SILVER", "TVC", "Silver Spot (USD/oz)", "COMMODITY", "COMMODITY", "Precious Metals", "USD", null, "XAG/USD", true),
-                new CatalogEntry("USOIL", "TVC:USOIL", "TVC", "WTI Crude Oil Spot", "COMMODITY", "COMMODITY", "Energy Commodity", "USD", null, "WTI/USD", true)
+                new CatalogEntry("GOLD", "TVC:GOLD", "TVC", "Gold Spot (USD/oz)", "COMMODITY", "COMMODITY", "Precious Metals", "USD", null, "XAU/USD", null, true),
+                new CatalogEntry("SILVER", "TVC:SILVER", "TVC", "Silver Spot (USD/oz)", "COMMODITY", "COMMODITY", "Precious Metals", "USD", null, "XAG/USD", null, true),
+                new CatalogEntry("USOIL", "TVC:USOIL", "TVC", "WTI Crude Oil Spot", "COMMODITY", "COMMODITY", "Energy Commodity", "USD", null, "WTI/USD", null, true)
         );
     }
 

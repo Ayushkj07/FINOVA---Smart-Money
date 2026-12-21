@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, ExternalLink, AlertTriangle, Scale, PhoneCall } from 'lucide-react';
-import { educationApi } from '../services/api';
+import { educationApi, getApiErrorMessage } from '../services/api';
 
 export const AwarenessCentrePage: React.FC = () => {
   const [category, setCategory] = useState('ALL');
   const [resources, setResources] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async (cat: string) => {
+    setError(null);
     try {
       const res = await educationApi.getAwareness(cat);
       setResources(res.data || []);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load investor awareness resources.'));
+    }
   };
 
   useEffect(() => {
@@ -73,6 +77,11 @@ export const AwarenessCentrePage: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {error && (
+          <div className="md:col-span-2 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-medium">
+            {error}
+          </div>
+        )}
         {resources.map((r) => (
           <a
             key={r.id}

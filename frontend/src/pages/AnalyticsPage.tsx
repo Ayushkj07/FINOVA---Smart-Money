@@ -10,7 +10,8 @@ import {
   PieChart as PieIcon,
   CreditCard,
   ArrowDownLeft,
-  ArrowUpRight
+  ArrowUpRight,
+  AlertTriangle
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -27,7 +28,7 @@ import {
   Tooltip,
   Legend
 } from 'recharts';
-import { dashboardApi, reportsApi } from '../services/api';
+import { dashboardApi, reportsApi, getApiErrorMessage } from '../services/api';
 import { DashboardAnalytics, DashboardSummary } from '../types';
 import { formatCurrency } from '../utils/formatters';
 
@@ -37,6 +38,8 @@ export const AnalyticsPage: React.FC = () => {
   const [mounted, setMounted] = useState(false);
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -45,6 +48,7 @@ export const AnalyticsPage: React.FC = () => {
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
+      setError(null);
       try {
         const [anaRes, sumRes] = await Promise.all([
           dashboardApi.getAnalytics(period === 'MONTHLY' ? 'THIS_MONTH' : 'THIS_YEAR'),
@@ -54,6 +58,7 @@ export const AnalyticsPage: React.FC = () => {
         setSummary(sumRes.data);
       } catch (err) {
         console.error('Failed to load analytics', err);
+        setError(getApiErrorMessage(err, 'Unable to load financial analytics from backend.'));
       } finally {
         setLoading(false);
       }
@@ -61,16 +66,55 @@ export const AnalyticsPage: React.FC = () => {
     fetchData();
   }, [period]);
 
-  const handleExportCsv = () => {
-    window.open(reportsApi.exportCsvUrl(), '_blank');
+  const triggerBlobDownload = (blobData: Blob, filename: string) => {
+    const blob = blobData instanceof Blob ? blobData : new Blob([blobData]);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
-  const handleExportExcel = () => {
-    window.open(reportsApi.exportExcelUrl(period), '_blank');
+  const handleExportCsv = async () => {
+    setExporting('CSV');
+    setError(null);
+    try {
+      const res = await reportsApi.exportCsv();
+      triggerBlobDownload(res.data, 'finova_transactions.csv');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to export CSV statement.'));
+    } finally {
+      setExporting(null);
+    }
   };
 
-  const handleExportPdf = () => {
-    window.open(reportsApi.exportPdfUrl(period), '_blank');
+  const handleExportExcel = async () => {
+    setExporting('EXCEL');
+    setError(null);
+    try {
+      const res = await reportsApi.exportExcel(period);
+      triggerBlobDownload(res.data, `finova_statement_${period.toLowerCase()}.xlsx`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to export Excel statement.'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setExporting('PDF');
+    setError(null);
+    try {
+      const res = await reportsApi.exportPdf(period);
+      triggerBlobDownload(res.data, `finova_statement_${period.toLowerCase()}.pdf`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to export PDF statement.'));
+    } finally {
+      setExporting(null);
+    }
   };
 
   const pieColors = ['#9B87F5', '#A8C9B5', '#E8B96B', '#DF858B', '#7E69AB', '#65A982', '#94A3B8'];
@@ -113,29 +157,39 @@ export const AnalyticsPage: React.FC = () => {
 
           <button
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-secondary-bg border border-finova-border text-xs font-bold text-finova-text transition-colors shadow-xs"
+            disabled={exporting !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-secondary-bg border border-finova-border text-xs font-bold text-finova-text transition-colors shadow-xs disabled:opacity-50"
           >
             <Table className="w-3.5 h-3.5 text-sage-700" />
-            <span>CSV</span>
+            <span>{exporting === 'CSV' ? 'Exporting...' : 'CSV'}</span>
           </button>
 
           <button
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-secondary-bg border border-finova-border text-xs font-bold text-finova-text transition-colors shadow-xs"
+            disabled={exporting !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-secondary-bg border border-finova-border text-xs font-bold text-finova-text transition-colors shadow-xs disabled:opacity-50"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-sage-800" />
-            <span>Excel (.xlsx)</span>
+            <span>{exporting === 'EXCEL' ? 'Exporting...' : 'Excel (.xlsx)'}</span>
           </button>
 
           <button
             onClick={handleExportPdf}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-all shadow-xs"
+            disabled={exporting !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-all shadow-xs disabled:opacity-50"
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>PDF Statement</span>
+            <span>{exporting === 'PDF' ? 'Exporting...' : 'PDF Statement'}</span>
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* METRIC BANNER */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -165,7 +219,7 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="p-5 rounded-2xl bg-white border border-finova-border shadow-xs">
           <span className="text-[11px] font-bold uppercase tracking-wider text-finova-muted">Savings Rate</span>
-          <p className="text-2xl font-black text-sage-800 mt-1">{analytics?.savingsRate || 22}%</p>
+          <p className="text-2xl font-black text-sage-800 mt-1">{analytics?.savingsRate ?? 0}%</p>
           <span className="text-[11px] text-finova-muted mt-1 block">Portion of income retained</span>
         </div>
       </div>

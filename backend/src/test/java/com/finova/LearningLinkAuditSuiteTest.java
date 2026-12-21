@@ -122,11 +122,11 @@ public class LearningLinkAuditSuiteTest {
 
     @Test
     @WithMockUser(username = "student@edu.in", roles = "STUDENT")
-    @DisplayName("RBAC prevents students from triggering admin verify-links while allowing resource reads")
+    @DisplayName("RBAC prevents students from reading/triggering admin link health while allowing resource reads")
     void verifyLearningEndpointsSecurity() throws Exception {
         mockMvc.perform(get("/api/learning/resources")).andExpect(status().isOk());
         mockMvc.perform(get("/api/learning/categories")).andExpect(status().isOk());
-        mockMvc.perform(get("/api/learning/link-health")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/learning/link-health")).andExpect(status().isForbidden());
         mockMvc.perform(post("/api/learning/verify-links").contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isForbidden());
     }

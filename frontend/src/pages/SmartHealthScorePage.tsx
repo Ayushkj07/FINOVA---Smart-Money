@@ -11,19 +11,23 @@ import {
   CartesianGrid,
   Tooltip,
 } from 'recharts';
-import { intelligenceApi } from '../services/api';
+import { intelligenceApi, getApiErrorMessage } from '../services/api';
 
 export const SmartHealthScorePage: React.FC = () => {
   const [data, setData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [recalculating, setRecalculating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadScore = async (force = false) => {
+    setError(null);
     try {
       const res = force
         ? await intelligenceApi.recalculateHealthScore()
         : await intelligenceApi.getHealthScore(false);
       setData(res.data);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load financial health score.'));
     } finally {
       setLoading(false);
       setRecalculating(false);
@@ -60,6 +64,12 @@ export const SmartHealthScorePage: React.FC = () => {
           <span>{recalculating ? 'Recalculating...' : 'Recalculate Score'}</span>
         </button>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-medium">
+          {error}
+        </div>
+      )}
 
       {data && (
         <>

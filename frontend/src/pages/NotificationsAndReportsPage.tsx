@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Flag, CheckCheck, ShieldAlert, Settings } from 'lucide-react';
-import { alertsApi, notificationApi, preferencesApi, userReportsApi } from '../services/api';
+import { alertsApi, notificationApi, preferencesApi, userReportsApi, getApiErrorMessage } from '../services/api';
 import { NotificationItem } from '../types';
 
 export const NotificationsAndReportsPage: React.FC<{ defaultTab?: 'NOTIFICATIONS' | 'REPORT' }> = ({
@@ -26,12 +26,14 @@ export const NotificationsAndReportsPage: React.FC<{ defaultTab?: 'NOTIFICATIONS
     suspectedContactOrUrl: '',
   });
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setTab(defaultTab);
   }, [defaultTab]);
 
   const loadAll = async () => {
+    setError(null);
     try {
       const [nRes, pRes, rRes] = await Promise.all([
         notificationApi.getAll(),
@@ -41,7 +43,9 @@ export const NotificationsAndReportsPage: React.FC<{ defaultTab?: 'NOTIFICATIONS
       setNotifications(Array.isArray(nRes.data) ? nRes.data : []);
       if (pRes.data && typeof pRes.data === 'object') setPrefs(pRes.data);
       setReports(Array.isArray(rRes.data) ? rRes.data : []);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load notifications and alert preferences.'));
+    }
   };
 
   useEffect(() => {
@@ -49,18 +53,24 @@ export const NotificationsAndReportsPage: React.FC<{ defaultTab?: 'NOTIFICATIONS
   }, []);
 
   const handleEvaluateAlerts = async () => {
+    setError(null);
     try {
       const res = await alertsApi.evaluate();
       setNotice(`Evaluated alerts: ${res.data.triggeredCount} notification(s) dispatched.`);
       await loadAll();
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to evaluate alerts.'));
+    }
   };
 
   const handleSavePrefs = async () => {
+    setError(null);
     try {
       await preferencesApi.update(prefs);
       setNotice('Notification preferences saved.');
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to save notification preferences.'));
+    }
   };
 
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -109,6 +119,7 @@ export const NotificationsAndReportsPage: React.FC<{ defaultTab?: 'NOTIFICATIONS
         </div>
       </div>
 
+      {error && <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-semibold">{error}</div>}
       {notice && <div className="p-3.5 rounded-2xl bg-sage-50 border border-sage-200 text-xs text-sage-700 font-semibold">{notice}</div>}
 
       {tab === 'NOTIFICATIONS' ? (

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { resolveApiBaseUrl } from '../services/api';
 
 export interface RealtimeEventPayload {
   type: string;
@@ -20,18 +21,17 @@ export const useRealtimeSync = () => {
       return;
     }
 
-    // Skip EventSource if using offline/demo token or running on static hosting without backend
-    const isOfflineToken = token.startsWith('finova_demo_') || token.startsWith('finova_google_') || token.startsWith('finova_jwt_');
     const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-    const hasRemoteBackend = Boolean((import.meta as any).env?.VITE_API_BASE_URL);
+    const resolvedBase = resolveApiBaseUrl();
+    const hasRemoteBackend = resolvedBase.startsWith('http');
 
-    if (isOfflineToken || (!isLocal && !hasRemoteBackend)) {
-      // Offline / Vercel preview: do not attempt SSE connection to prevent continuous reconnection overhead
+    if (!isLocal && !hasRemoteBackend) {
+      // Static hosting without configured backend URL
       return;
     }
 
     try {
-      const streamUrl = `/api/realtime/stream?token=${encodeURIComponent(token)}`;
+      const streamUrl = `${resolvedBase}/realtime/stream?token=${encodeURIComponent(token)}`;
       const eventSource = new EventSource(streamUrl);
       eventSourceRef.current = eventSource;
 

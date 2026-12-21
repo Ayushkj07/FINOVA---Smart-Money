@@ -71,3 +71,9 @@ app:
       read-timeout-ms: ${CLAMAV_READ_TIMEOUT_MS:20000}
       cloudmersive-api-key: ${CLOUDMERSIVE_API_KEY:}
       cloudmersive-url: ${CLOUDMERSIVE_SCAN_URL:https://api.cloudmersive.com/virus/scan/file}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

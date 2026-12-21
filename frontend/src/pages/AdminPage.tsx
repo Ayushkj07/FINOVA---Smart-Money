@@ -715,19 +715,21 @@ export const AdminPage: React.FC = () => {
             <h3 className="text-sm font-extrabold text-finova-text">Security & Operational Audit Trail</h3>
           </div>
           <div className="divide-y divide-finova-border">
-            {(auditLogs.length > 0 ? auditLogs : [
-              { id: 1, action: 'USER_REGISTERED', details: 'Student alex@stanford.edu registered successfully', timestamp: '2026-11-07 18:20:00' },
-              { id: 2, action: 'BUDGET_THRESHOLD_ALERT', details: 'Budget alert triggered: Food exceeded 70% threshold', timestamp: '2026-11-07 18:45:12' },
-              { id: 3, action: 'ADMIN_LOGIN', details: 'Platform administrator authenticated from secure session', timestamp: '2026-11-07 19:10:00' },
-            ]).map((log: any) => (
-              <div key={log.id} className="p-4 flex items-center justify-between text-xs">
-                <div>
-                  <span className="font-bold text-finova-text">{log.action}</span>
-                  <p className="text-finova-muted mt-0.5">{log.details}</p>
+            {auditLogs.length > 0 ? (
+              auditLogs.map((log: any) => (
+                <div key={log.id} className="p-4 flex items-center justify-between text-xs">
+                  <div>
+                    <span className="font-bold text-finova-text">{log.action}</span>
+                    <p className="text-finova-muted mt-0.5">{log.details}</p>
+                  </div>
+                  <span className="text-[11px] text-finova-muted font-mono">{log.timestamp}</span>
                 </div>
-                <span className="text-[11px] text-finova-muted font-mono">{log.timestamp}</span>
+              ))
+            ) : (
+              <div className="p-6 text-center text-xs text-finova-muted">
+                No audit log events recorded yet.
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}

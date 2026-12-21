@@ -39,7 +39,12 @@ import {
 
 export const resolveApiBaseUrl = (): string => {
   const raw = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
-  if (!raw) return '/api';
+  if (!raw) {
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+      return 'https://finova-backend-dno8.onrender.com/api';
+    }
+    return '/api';
+  }
   const trimmed = raw.replace(/\/+$/, '');
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 };
@@ -261,9 +266,12 @@ export const aiApi = {
 // --- REPORTS API ---
 export const reportsApi = {
   getSummary: (period = 'MONTHLY') => api.get<any>(`/reports/summary?period=${period}`),
-  exportCsvUrl: () => '/api/reports/export/csv',
-  exportExcelUrl: (period = 'MONTHLY') => `/api/reports/export/excel?period=${period}`,
-  exportPdfUrl: (period = 'MONTHLY') => `/api/reports/export/pdf?period=${period}`,
+  exportCsv: () => api.get<Blob>('/reports/export/csv', { responseType: 'blob' }),
+  exportExcel: (period = 'MONTHLY') => api.get<Blob>(`/reports/export/excel?period=${period}`, { responseType: 'blob' }),
+  exportPdf: (period = 'MONTHLY') => api.get<Blob>(`/reports/export/pdf?period=${period}`, { responseType: 'blob' }),
+  exportCsvUrl: () => `${resolveApiBaseUrl()}/reports/export/csv`,
+  exportExcelUrl: (period = 'MONTHLY') => `${resolveApiBaseUrl()}/reports/export/excel?period=${period}`,
+  exportPdfUrl: (period = 'MONTHLY') => `${resolveApiBaseUrl()}/reports/export/pdf?period=${period}`,
 };
 
 // --- ADVANCED FEATURES API ---

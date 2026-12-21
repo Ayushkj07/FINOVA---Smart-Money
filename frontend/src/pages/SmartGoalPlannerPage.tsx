@@ -10,7 +10,7 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
-import { intelligenceApi, savingsApi } from '../services/api';
+import { intelligenceApi, savingsApi, getApiErrorMessage } from '../services/api';
 import { formatCurrency } from '../utils/formatters';
 
 export const SmartGoalPlannerPage: React.FC = () => {
@@ -23,12 +23,16 @@ export const SmartGoalPlannerPage: React.FC = () => {
   );
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadPlan = async () => {
+    setError(null);
     try {
       const res = await intelligenceApi.getGoalPlan();
       setPlan(res.data);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load smart goal plan.'));
+    }
   };
 
   useEffect(() => {
@@ -40,6 +44,7 @@ export const SmartGoalPlannerPage: React.FC = () => {
     if (!name.trim() || !targetAmount) return;
     setSaving(true);
     setNotice(null);
+    setError(null);
     try {
       await savingsApi.create({
         name: name.trim(),
@@ -53,16 +58,21 @@ export const SmartGoalPlannerPage: React.FC = () => {
       setCurrentAmount('0');
       setNotice('Smart savings goal created and monthly savings target calculated.');
       await loadPlan();
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to create savings goal.'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleSendReminders = async () => {
+    setError(null);
     try {
       const res = await intelligenceApi.triggerGoalReminders();
       setNotice(`Dispatched ${res.data.remindersSent} goal reminder(s) to Notifications.`);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to send goal reminders.'));
+    }
   };
 
   return (
@@ -85,6 +95,12 @@ export const SmartGoalPlannerPage: React.FC = () => {
           <span>Send Goal Reminders</span>
         </button>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-medium">
+          {error}
+        </div>
+      )}
 
       {notice && (
         <div className="p-3.5 rounded-2xl bg-sage-50 border border-sage-200 text-xs text-sage-700 font-medium">

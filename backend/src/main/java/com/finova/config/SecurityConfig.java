@@ -3,8 +3,11 @@ package com.finova.config;
 import com.finova.security.CustomUserDetailsService;
 import com.finova.security.JwtAuthenticationEntryPoint;
 import com.finova.security.JwtAuthenticationFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -28,6 +31,22 @@ public class SecurityConfig {
     private final JwtAuthenticationEntryPoint unauthorizedHandler;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final CorsConfig corsConfig;
+    private final Environment environment;
+
+    @Value("${spring.h2.console.enabled:false}")
+    private boolean h2ConsoleEnabled;
+
+    public SecurityConfig(CustomUserDetailsService userDetailsService,
+                          JwtAuthenticationEntryPoint unauthorizedHandler,
+                          JwtAuthenticationFilter jwtAuthenticationFilter,
+                          CorsConfig corsConfig,
+                          Environment environment) {
+        this.userDetailsService = userDetailsService;
+        this.unauthorizedHandler = unauthorizedHandler;
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.corsConfig = corsConfig;
+        this.environment = environment;
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -49,42 +68,55 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        boolean isProd = environment.acceptsProfiles(Profiles.of("prod"));
+        boolean allowH2Console = !isProd && h2ConsoleEnabled && environment.acceptsProfiles(Profiles.of("h2", "dev", "local"));
+
         http
             .csrf(AbstractHttpConfigurer::disable)
             .cors(cors -> cors.configurationSource(corsConfig.corsConfigurationSource()))
             .exceptionHandling(exception -> exception.authenticationEntryPoint(unauthorizedHandler))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                // Public authentication and documentation endpoints
-                .requestMatchers("/api/auth/**").permitAll()
-                .requestMatchers("/api/public/**").permitAll()
-                .requestMatchers("/api/integrations/google/connect", "/api/integrations/google/config").permitAll()
-                .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                .requestMatchers("/h2-console/**").permitAll()
-                .requestMatchers("/actuator/health", "/api/health").permitAll()
-                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                // Admin endpoints
-                .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                // All other financial API endpoints require authentication
-                .requestMatchers("/api/**").authenticated()
-                // Frontend SPA routes and static assets are publicly accessible
-                .anyRequest().permitAll()
-            );
+            .authorizeHttpRequests(auth -> {
+                // Public authentication & health endpoints
+                auth.requestMatchers("/api/auth/**").permitAll();
+                auth.requestMatchers("/api/integrations/google/connect").permitAll();
+                auth.requestMatchers("/actuator/health", "/api/health").permitAll();
+                auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
 
-        // Required for H2 frame display if in H2 profile
-        http.headers(headers -> headers.frameOptions(frameOptions -> frameOptions.sameOrigin()));
+                // Swagger / OpenAPI docs permitted only outside production
+                if (!isProd) {
+                    auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                } else {
+                    auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").denyAll();
+                }
+
+                // H2 console strictly restricted to local/h2/dev profiles when explicitly enabled
+                if (allowH2Console) {
+                    auth.requestMatchers("/h2-console/**").permitAll();
+                } else {
+                    auth.requestMatchers("/h2-console/**").denyAll();
+                }
+
+                // Admin endpoints (includes runtime Google OAuth credential updates)
+                auth.requestMatchers("/api/admin/**").hasRole("ADMIN");
+                auth.requestMatchers("/api/integrations/google/config").hasRole("ADMIN");
+
+                // All other /api/** endpoints strictly require authenticated JWT principal
+                auth.requestMatchers("/api/**").authenticated();
+
+                // SPA static assets & client-side routes
+                auth.anyRequest().permitAll();
+            });
+
+        if (allowH2Console) {
+            http.headers(headers -> headers.frameOptions(frameOptions -> frameOptions.sameOrigin()));
+        } else {
+            http.headers(headers -> headers.frameOptions(frameOptions -> frameOptions.deny()));
+        }
 
         http.authenticationProvider(authenticationProvider());
         http.addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
-
-    public SecurityConfig(CustomUserDetailsService userDetailsService, JwtAuthenticationEntryPoint unauthorizedHandler, JwtAuthenticationFilter jwtAuthenticationFilter, CorsConfig corsConfig) {
-        this.userDetailsService = userDetailsService;
-        this.unauthorizedHandler = unauthorizedHandler;
-        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
-        this.corsConfig = corsConfig;
-    }
-
 }

@@ -137,20 +137,25 @@ public class TradingViewVirtualTradingSuiteTest {
         assertTrue(init.liveMarketDataConfigured());
         assertEquals(0, init.cashBalance().compareTo(new BigDecimal("100000.00")));
 
-        // 1. MARKET BUY 10 RELIANCE @ 1300 = 13,000
+        // 1. MARKET BUY 10 BSE:RELIANCE @ 1300 = 13,000
         PortfolioResponse afterBuy = liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("RELIANCE", "BUY", 10, "MARKET", null, null, null));
+                new OrderRequest("BSE:RELIANCE", "BUY", 10, "MARKET", null, null, null));
         assertEquals(0, afterBuy.cashBalance().compareTo(new BigDecimal("87000.00")));
         assertEquals(1, afterBuy.holdings().size());
         assertEquals(0, afterBuy.holdings().get(0).investedValue().compareTo(new BigDecimal("13000.00")));
 
+        // NSE stock must NOT silently route to Alpha Vantage .BSE
+        TradingInstrumentDto nseViaAv = liveTradingService.getQuote("NSE:RELIANCE");
+        assertEquals("PROVIDER_EXCHANGE_UNSUPPORTED", nseViaAv.quoteStatus());
+        assertFalse(nseViaAv.executionAllowed());
+
         // 2. Over-budget BUY rejected
         assertThrows(BadRequestException.class, () -> liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("INFY", "BUY", 100, "MARKET", null, null, null)));
+                new OrderRequest("BSE:INFY", "BUY", 100, "MARKET", null, null, null)));
 
         // 3. LIMIT BUY below market (limit 1250 vs market 1300) queues OPEN limit order
         PortfolioResponse afterLimitQueue = liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("RELIANCE", "BUY", 5, "LIMIT", new BigDecimal("1250.00"), null, null));
+                new OrderRequest("BSE:RELIANCE", "BUY", 5, "LIMIT", new BigDecimal("1250.00"), null, null));
         assertEquals(1, afterLimitQueue.openOrders().size());
         Long openId = afterLimitQueue.openOrders().get(0).id();
 
@@ -163,17 +168,17 @@ public class TradingViewVirtualTradingSuiteTest {
 
         // 4. LIMIT BUY >= market (limit 1805 vs market 1800) fills immediately at verified quote
         PortfolioResponse afterLimitFill = liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("INFY", "BUY", 5, "LIMIT", new BigDecimal("1805.00"), null, null));
+                new OrderRequest("BSE:INFY", "BUY", 5, "LIMIT", new BigDecimal("1805.00"), null, null));
         assertEquals(2, afterLimitFill.holdings().size());
 
         // 5. Prevent short-selling more shares than owned
         assertThrows(BadRequestException.class, () -> liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("RELIANCE", "SELL", 50, "MARKET", null, null, null)));
+                new OrderRequest("BSE:RELIANCE", "SELL", 50, "MARKET", null, null, null)));
 
-        // 6. Partial SELL RELIANCE & Watchlist persistence
+        // 6. Partial SELL RELIANCE_BSE & Watchlist persistence
         PortfolioResponse afterSell = liveTradingService.placeOrder(trader1.getId(),
-                new OrderRequest("RELIANCE", "SELL", 4, "MARKET", null, null, null));
-        assertEquals(6, afterSell.holdings().stream().filter(h -> "RELIANCE".equals(h.symbol())).findFirst().orElseThrow().quantity());
+                new OrderRequest("BSE:RELIANCE", "SELL", 4, "MARKET", null, null, null));
+        assertEquals(6, afterSell.holdings().stream().filter(h -> "RELIANCE_BSE".equals(h.symbol())).findFirst().orElseThrow().quantity());
 
         liveTradingService.addToWatchlist(trader1.getId(), "AAPL");
         assertEquals(1, liveTradingService.getPortfolio(trader1.getId()).watchlist().size());
@@ -188,7 +193,9 @@ public class TradingViewVirtualTradingSuiteTest {
         long freshEpoch = Instant.now().minusSeconds(60).getEpochSecond();
         long staleEpoch = Instant.now().minusSeconds(10800).getEpochSecond(); // 3 hours old
 
-        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=RELIANCE:NSE")))
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=RELIANCE"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
                 .andRespond(withSuccess("""
                         {
                           "symbol": "RELIANCE",
@@ -202,7 +209,9 @@ public class TradingViewVirtualTradingSuiteTest {
                           "is_market_open": true
                         }
                         """.formatted(freshEpoch), MediaType.APPLICATION_JSON));
-        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=TCS:NSE")))
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=TCS"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
                 .andRespond(withSuccess("""
                         {
                           "code": 403,
@@ -210,7 +219,9 @@ public class TradingViewVirtualTradingSuiteTest {
                           "status": "error"
                         }
                         """, MediaType.APPLICATION_JSON));
-        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=INFY:NSE")))
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=INFY"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
                 .andRespond(withSuccess("""
                         {
                           "symbol": "INFY",
@@ -222,7 +233,9 @@ public class TradingViewVirtualTradingSuiteTest {
                           "is_market_open": true
                         }
                         """.formatted(staleEpoch), MediaType.APPLICATION_JSON));
-        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.containsString("symbol=AXISBANK:NSE")))
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=AXISBANK"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
                 .andRespond(withSuccess("""
                         {
                           "symbol": "AXISBANK",
@@ -234,13 +247,37 @@ public class TradingViewVirtualTradingSuiteTest {
                           "is_market_open": true
                         }
                         """.formatted(freshEpoch), MediaType.APPLICATION_JSON));
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=BADSYM"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
+                .andRespond(withSuccess("""
+                        {
+                          "code": 404,
+                          "message": "symbol or figi parameter is missing or invalid",
+                          "status": "error"
+                        }
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(manyTimes(), requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("symbol=MISMATCH"),
+                        org.hamcrest.Matchers.containsString("exchange=NSE"))))
+                .andRespond(withSuccess("""
+                        {
+                          "symbol": "MISMATCH",
+                          "exchange": "NASDAQ",
+                          "currency": "USD",
+                          "timestamp": %d,
+                          "close": "100.00",
+                          "previous_close": "99.00",
+                          "is_market_open": true
+                        }
+                        """.formatted(freshEpoch), MediaType.APPLICATION_JSON));
 
         MarketDataProviderImpl tdProvider = new MarketDataProviderImpl(tdRt, "", "td-test-key", 60L);
         VirtualTradingService tdService = new VirtualTradingServiceImpl(
                 portfolioRepository, holdingRepository, transactionRepository, orderRepository,
                 watchlistRepository, userRepository, tdProvider);
 
-        // 1. Chart symbol NSE:RELIANCE maps to RELIANCE:NSE and executes paper trade cleanly
+        // 1. Chart symbol NSE:RELIANCE maps with explicit exchange=NSE and executes paper trade cleanly
         TradingInstrumentDto relianceQuote = tdService.getQuote("NSE:RELIANCE");
         assertEquals("NSE:RELIANCE", relianceQuote.tradingViewSymbol());
         assertEquals("RELIANCE:NSE", relianceQuote.providerSymbol());
@@ -251,7 +288,7 @@ public class TradingViewVirtualTradingSuiteTest {
                 new OrderRequest("NSE:RELIANCE", "BUY", 2, "MARKET", null, null, null));
         assertTrue(bought.cashBalance().compareTo(new BigDecimal("100000.00")) < 0);
 
-        // 2. Plan-restricted NSE stock surfaces exact PLAN_RESTRICTED diagnostic & blocks execution
+        // 2. Plan-restricted NSE stock surfaces PLAN_RESTRICTED separately from INVALID_SYMBOL
         TradingInstrumentDto tcsQuote = tdService.getQuote("NSE:TCS");
         assertEquals("PLAN_RESTRICTED", tcsQuote.quoteStatus());
         assertFalse(tcsQuote.executionAllowed());
@@ -259,14 +296,24 @@ public class TradingViewVirtualTradingSuiteTest {
         assertThrows(BadRequestException.class, () ->
                 tdService.placeOrder(trader1.getId(), new OrderRequest("NSE:TCS", "BUY", 1)));
 
-        // 3. Stale open-session quote (> 60m old) surfaces STALE_QUOTE and blocks execution
+        // 3. Invalid symbol surfaces INVALID_SYMBOL separately from PLAN_RESTRICTED
+        TradingInstrumentDto invalidQuote = tdService.getQuote("NSE:BADSYM");
+        assertEquals("INVALID_SYMBOL", invalidQuote.quoteStatus());
+        assertFalse(invalidQuote.executionAllowed());
+
+        // 4. Returned instrument exchange/currency mismatch is rejected with EXCHANGE_MISMATCH
+        TradingInstrumentDto mismatchQuote = tdService.getQuote("NSE:MISMATCH");
+        assertEquals("EXCHANGE_MISMATCH", mismatchQuote.quoteStatus());
+        assertFalse(mismatchQuote.executionAllowed());
+
+        // 5. Stale open-session quote (> 60m old) surfaces STALE_QUOTE and blocks execution
         TradingInstrumentDto infyQuote = tdService.getQuote("NSE:INFY");
         assertEquals("STALE_QUOTE", infyQuote.quoteStatus());
         assertFalse(infyQuote.executionAllowed());
         assertThrows(BadRequestException.class, () ->
                 tdService.placeOrder(trader1.getId(), new OrderRequest("NSE:INFY", "BUY", 1)));
 
-        // 4. Dynamic mapping handles valid non-prelisted NSE symbols cleanly
+        // 6. Dynamic mapping handles valid non-prelisted NSE symbols cleanly
         TradingInstrumentDto axisQuote = tdService.getQuote("NSE:AXISBANK");
         assertEquals("NSE:AXISBANK", axisQuote.tradingViewSymbol());
         assertEquals("AXISBANK:NSE", axisQuote.providerSymbol());

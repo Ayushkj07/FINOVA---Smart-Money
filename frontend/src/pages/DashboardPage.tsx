@@ -33,7 +33,7 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
-import { dashboardApi, expenseApi, savingsApi, debtApi, aiApi } from '../services/api';
+import { dashboardApi, expenseApi, savingsApi, debtApi, aiApi, getApiErrorMessage } from '../services/api';
 import { DashboardSummary, DashboardAnalytics, HealthScore, Expense, SavingsGoal, Debt, AiInsights } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useAuth } from '../contexts/AuthContext';
@@ -52,12 +52,14 @@ export const DashboardPage: React.FC = () => {
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
   const [aiInsights, setAiInsights] = useState<AiInsights | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   const fetchDashboardData = useCallback(async () => {
+    setError(null);
     try {
       const [sumRes, anaRes, healthRes] = await Promise.all([
         dashboardApi.getSummary(timeFilter),
@@ -91,6 +93,7 @@ export const DashboardPage: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to load dashboard data:', err);
+      setError(getApiErrorMessage(err, 'Unable to load dashboard data from backend.'));
     } finally {
       setLoading(false);
     }
@@ -165,6 +168,22 @@ export const DashboardPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs text-finova-danger font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            onClick={fetchDashboardData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-finova-danger hover:bg-red-50 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* 2. 6 SUMMARY CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">

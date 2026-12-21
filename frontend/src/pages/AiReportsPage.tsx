@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FileBarChart, Download, Sparkles } from 'lucide-react';
-import { intelligenceApi } from '../services/api';
+import { intelligenceApi, getApiErrorMessage } from '../services/api';
 import { formatCurrency } from '../utils/formatters';
 
 export const AiReportsPage: React.FC = () => {
@@ -8,13 +8,17 @@ export const AiReportsPage: React.FC = () => {
   const [reports, setReports] = useState<any[]>([]);
   const [active, setActive] = useState<any | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadReports = async () => {
+    setError(null);
     try {
       const res = await intelligenceApi.listReports();
       setReports(res.data || []);
       if (!active && res.data?.length > 0) setActive(res.data[0]);
-    } catch {}
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load AI financial reports.'));
+    }
   };
 
   useEffect(() => {
@@ -23,23 +27,31 @@ export const AiReportsPage: React.FC = () => {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setError(null);
     try {
       const res = await intelligenceApi.generateReport(period);
       setActive(res.data);
       await loadReports();
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to generate AI financial report.'));
     } finally {
       setGenerating(false);
     }
   };
 
   const handleDownloadPdf = async (reportId: number) => {
-    const res = await intelligenceApi.downloadReportPdf(reportId);
-    const url = URL.createObjectURL(res.data);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `finova_ai_report_${reportId}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setError(null);
+    try {
+      const res = await intelligenceApi.downloadReportPdf(reportId);
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `finova_ai_report_${reportId}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to download PDF report.'));
+    }
   };
 
   return (
@@ -74,6 +86,12 @@ export const AiReportsPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-finova-danger font-medium">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-4 bg-white rounded-3xl p-6 border border-finova-border shadow-sm space-y-3">
