@@ -77,6 +77,8 @@ public class SecurityConfig {
             .exceptionHandling(exception -> exception.authenticationEntryPoint(unauthorizedHandler))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
+                // Authenticated account endpoints nested under /api/auth/**
+                auth.requestMatchers("/api/auth/me", "/api/auth/profile", "/api/auth/change-password", "/api/auth/google/link", "/api/auth/google/unlink").authenticated();
                 // Public authentication & health endpoints
                 auth.requestMatchers("/api/auth/**").permitAll();
                 auth.requestMatchers("/api/integrations/google/connect").permitAll();

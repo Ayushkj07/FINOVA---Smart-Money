@@ -25,6 +25,7 @@ interface AuthContextType {
   resendLoginOtp: (challengeId: string) => Promise<GoogleAuthChallengeResponse>;
   logout: () => void;
   updateProfile: (data: any) => Promise<User>;
+  syncFromStorage: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -186,6 +187,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return updated;
   };
 
+  const syncFromStorage = () => {
+    const storedToken = localStorage.getItem('finova_token');
+    setToken(storedToken);
+    try {
+      const savedUser = localStorage.getItem('finova_user');
+      setUser(savedUser && savedUser !== 'undefined' ? JSON.parse(savedUser) : null);
+    } catch {
+      setUser(null);
+    }
+  };
+
   const isAdmin = Boolean(user?.roles && user.roles.includes('ROLE_ADMIN'));
 
   return (
@@ -202,6 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resendLoginOtp,
         logout,
         updateProfile,
+        syncFromStorage,
       }}
     >
       {children}

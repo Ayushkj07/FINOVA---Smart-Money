@@ -139,6 +139,9 @@ public class AuthController {
     @GetMapping("/me")
     @Operation(summary = "Get current authenticated student profile")
     public ResponseEntity<UserProfileResponse> getCurrentUser(@AuthenticationPrincipal UserPrincipal userPrincipal) {
+        if (userPrincipal == null) {
+            return ResponseEntity.status(401).build();
+        }
         return ResponseEntity.ok(authService.getProfile(userPrincipal.getId()));
     }
 
@@ -147,6 +150,9 @@ public class AuthController {
     public ResponseEntity<UserProfileResponse> updateProfile(
             @AuthenticationPrincipal UserPrincipal userPrincipal,
             @Valid @RequestBody UpdateProfileRequest request) {
+        if (userPrincipal == null) {
+            return ResponseEntity.status(401).build();
+        }
         return ResponseEntity.ok(authService.updateProfile(userPrincipal.getId(), request));
     }
 
@@ -155,6 +161,9 @@ public class AuthController {
     public ResponseEntity<Void> changePassword(
             @AuthenticationPrincipal UserPrincipal userPrincipal,
             @Valid @RequestBody ChangePasswordRequest request) {
+        if (userPrincipal == null) {
+            return ResponseEntity.status(401).build();
+        }
         authService.changePassword(userPrincipal.getId(), request);
         return ResponseEntity.noContent().build();
     }

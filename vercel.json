@@ -5,7 +5,7 @@
   "framework": "vite",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|finova-logo\\.svg|vite\\.svg|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

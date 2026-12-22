@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, AlertCircle, RefreshCw, ArrowRight, ShieldCheck } from 'lucide-react';
 import { googleApi } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+
+const PROD_FRONTEND_ORIGIN = 'https://finova-smart-money.vercel.app';
 
 const CALLBACK_TIMEOUT_MS = 25000;
 const SUCCESS_REDIRECT_DELAY_MS = 2000;
@@ -81,6 +84,7 @@ const extractReadableBackendError = (err: any): { message: string; sessionExpire
 export const GoogleCallbackPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { syncFromStorage } = useAuth();
 
   const [status, setStatus] = useState<'processing' | 'success' | 'error'>('processing');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -130,17 +134,21 @@ export const GoogleCallbackPage: React.FC = () => {
     setIsGuestFlow(effectiveGuest);
     setTargetService(parsedState.service);
 
-    const scheduleRedirect = (path: string, fullReload = false) => {
+    const redirectToFrontendRoute = (path: string) => {
+      if (typeof window !== 'undefined' && window.location.hostname.includes('onrender.com')) {
+        window.location.href = `${PROD_FRONTEND_ORIGIN}${path}`;
+        return;
+      }
+      navigate(path, { replace: true });
+    };
+
+    const scheduleRedirect = (path: string) => {
       if (redirectTimerRef.current !== null) {
         window.clearTimeout(redirectTimerRef.current);
       }
       redirectTimerRef.current = window.setTimeout(() => {
         if (!isMountedRef.current) return;
-        if (fullReload) {
-          window.location.href = path;
-        } else {
-          navigate(path, { replace: true });
-        }
+        redirectToFrontendRoute(path);
       }, SUCCESS_REDIRECT_DELAY_MS);
     };
 
@@ -232,12 +240,13 @@ export const GoogleCallbackPage: React.FC = () => {
             localStorage.setItem('finova_user', JSON.stringify(userObj));
             sessionStorage.removeItem('finova_oauth_flow');
             sessionStorage.removeItem('finova_oauth_service');
+            syncFromStorage();
 
             if (!isMountedRef.current) return;
             setTargetRedirectPath('/dashboard');
             setSuccessSubtitle('Redirecting to your dashboard...');
             setStatus('success');
-            scheduleRedirect('/dashboard', true);
+            scheduleRedirect('/dashboard');
             return;
           }
 
@@ -346,8 +355,8 @@ export const GoogleCallbackPage: React.FC = () => {
                   if (redirectTimerRef.current !== null) {
                     window.clearTimeout(redirectTimerRef.current);
                   }
-                  if (targetRedirectPath === '/dashboard') {
-                    window.location.href = '/dashboard';
+                  if (typeof window !== 'undefined' && window.location.hostname.includes('onrender.com')) {
+                    window.location.href = `${PROD_FRONTEND_ORIGIN}${targetRedirectPath}`;
                   } else {
                     navigate(targetRedirectPath, { replace: true });
                   }

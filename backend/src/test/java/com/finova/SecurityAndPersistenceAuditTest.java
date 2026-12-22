@@ -3,6 +3,7 @@ package com.finova;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finova.config.CorsConfig;
+import com.finova.controller.ProductionFrontendRedirectController;
 import com.finova.dto.intelligence.IntelligenceDtos.OrderRequest;
 import com.finova.entity.Role;
 import com.finova.entity.User;
@@ -208,6 +209,12 @@ class SecurityAndPersistenceAuditTest {
         mockMvc.perform(get("/api/incomes").param("token", studentAJwt))
                 .andExpect(status().isUnauthorized());
 
+        // 5. /api/auth/me must return 401 Unauthorized (never 500 NPE) when unauthenticated
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + studentAJwt))
+                .andExpect(status().isOk());
+
         // Header Bearer JWT works normally on REST endpoints
         mockMvc.perform(get("/api/incomes").header("Authorization", "Bearer " + studentAJwt))
                 .andExpect(status().isOk());
@@ -361,5 +368,38 @@ class SecurityAndPersistenceAuditTest {
         assertEquals(0, bPortfolio.cashBalance().compareTo(new BigDecimal("100000.00")));
         assertTrue(bPortfolio.holdings().isEmpty());
         assertTrue(bPortfolio.watchlist().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Production Render host redirects OAuth callback and SPA page hits back to Vercel domain")
+    void productionRenderHostRedirectsFrontendRoutesToVercel() {
+        ProductionFrontendRedirectController controller = new ProductionFrontendRedirectController();
+        ReflectionTestUtils.setField(controller, "frontendUrl", "https://finova-smart-money.vercel.app");
+
+        org.springframework.mock.web.MockHttpServletRequest cbReq =
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/settings/connected-apps/callback");
+        cbReq.setServerName("finova-backend-dno8.onrender.com");
+        cbReq.setQueryString("code=testcode&state=abc_guest_AUTH");
+
+        var cbRes = controller.redirectToVercelFrontend(cbReq);
+        assertEquals(302, cbRes.getStatusCode().value());
+        assertEquals("https://finova-smart-money.vercel.app/settings/connected-apps/callback?code=testcode&state=abc_guest_AUTH",
+                cbRes.getHeaders().getLocation().toString());
+
+        for (String spaRoute : List.of("/dashboard", "/settings/connected-apps", "/income")) {
+            org.springframework.mock.web.MockHttpServletRequest spaReq =
+                    new org.springframework.mock.web.MockHttpServletRequest("GET", spaRoute);
+            spaReq.setServerName("finova-backend-dno8.onrender.com");
+            var spaRes = controller.redirectToVercelFrontend(spaReq);
+            assertEquals(302, spaRes.getStatusCode().value());
+            assertEquals("https://finova-smart-money.vercel.app" + spaRoute,
+                    spaRes.getHeaders().getLocation().toString());
+        }
+
+        org.springframework.mock.web.MockHttpServletRequest localReq =
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/dashboard");
+        localReq.setServerName("localhost");
+        var localRes = controller.redirectToVercelFrontend(localReq);
+        assertEquals(404, localRes.getStatusCode().value());
     }
 }

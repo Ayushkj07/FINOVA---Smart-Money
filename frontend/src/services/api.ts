@@ -37,14 +37,35 @@ import {
   BudgetAnalysisResponsePayload
 } from '../types';
 
+const PROD_BACKEND_API_URL = 'https://finova-backend-dno8.onrender.com/api';
+
+const isLocalBrowserHost = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
+};
+
+const isPublicRoute = (pathname: string): boolean => {
+  const publicPaths = ['/', '/login', '/register', '/forgot-password', '/verify-otp', '/privacy-policy', '/terms'];
+  return publicPaths.includes(pathname) || pathname.includes('/callback');
+};
+
 export const resolveApiBaseUrl = (): string => {
   const raw = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
-  if (!raw) {
-    if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
-      return 'https://finova-backend-dno8.onrender.com/api';
+  const localHost = isLocalBrowserHost();
+
+  // In local dev/packaged JAR verification on localhost, use relative '/api' when env points to Render production
+  if (localHost && (!raw || raw.includes('finova-backend-dno8.onrender.com'))) {
+    return '/api';
+  }
+
+  if (!raw || (!localHost && (raw.includes('localhost') || raw.includes('127.0.0.1')))) {
+    if (!localHost) {
+      return PROD_BACKEND_API_URL;
     }
     return '/api';
   }
+
   const trimmed = raw.replace(/\/+$/, '');
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 };
@@ -94,6 +115,38 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+const refreshAccessToken = async (): Promise<string | null> => {
+  if (activeRefreshPromise) return activeRefreshPromise;
+  const refreshToken = localStorage.getItem('finova_refresh_token');
+  if (!refreshToken) return null;
+
+  activeRefreshPromise = (async () => {
+    try {
+      const res = await axios.post<AuthResponse>(
+        `${resolveApiBaseUrl()}/auth/refresh`,
+        { refreshToken },
+        { timeout: 30000 }
+      );
+      if (res.data?.token) {
+        localStorage.setItem('finova_token', res.data.token);
+        if (res.data.refreshToken) {
+          localStorage.setItem('finova_refresh_token', res.data.refreshToken);
+        }
+        return res.data.token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+};
+
 // Refresh JWT token on 401; never mask database/API errors with mock data
 api.interceptors.response.use(
   (response) => response,
@@ -108,38 +161,18 @@ api.interceptors.response.use(
       !String(originalRequest.url || '').includes('/auth/refresh')
     ) {
       originalRequest._retry = true;
-      const refreshToken = localStorage.getItem('finova_refresh_token');
-      if (refreshToken) {
-        try {
-          const res = await axios.post<AuthResponse>(
-            `${resolveApiBaseUrl()}/auth/refresh`,
-            { refreshToken },
-            { timeout: 30000 }
-          );
-          if (res.data.token) {
-            localStorage.setItem('finova_token', res.data.token);
-            if (res.data.refreshToken) {
-              localStorage.setItem('finova_refresh_token', res.data.refreshToken);
-            }
-            originalRequest.headers.Authorization = `Bearer ${res.data.token}`;
-            return api(originalRequest);
-          }
-        } catch {
-          localStorage.removeItem('finova_token');
-          localStorage.removeItem('finova_refresh_token');
-          localStorage.removeItem('finova_user');
-          if (!window.location.pathname.includes('/callback') && !window.location.pathname.includes('/login')) {
-            window.location.href = '/login';
-          }
-          return Promise.reject(error);
-        }
-      } else {
-        localStorage.removeItem('finova_token');
-        localStorage.removeItem('finova_user');
-        if (!window.location.pathname.includes('/callback') && !window.location.pathname.includes('/login')) {
-          window.location.href = '/login';
-        }
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+        return api(originalRequest);
       }
+      localStorage.removeItem('finova_token');
+      localStorage.removeItem('finova_refresh_token');
+      localStorage.removeItem('finova_user');
+      if (!isPublicRoute(window.location.pathname)) {
+        window.location.href = '/login';
+      }
+      return Promise.reject(error);
     }
 
     return Promise.reject(error);

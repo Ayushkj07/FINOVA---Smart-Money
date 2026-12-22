@@ -59,6 +59,8 @@ spring:
           batch_size: 25
 
 app:
+  frontend:
+    url: ${FRONTEND_URL:https://finova-smart-money.vercel.app}
   google:
     redirect-uri: ${GOOGLE_REDIRECT_URI:}
   security:
